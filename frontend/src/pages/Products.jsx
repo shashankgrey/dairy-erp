@@ -6,6 +6,7 @@ import StockUpdateModal from '../components/StockUpdateModal';
 import StockHistoryPanel from '../components/StockHistoryPanel';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useApiResource } from '../hooks/useApiResource';
+import ToggleTabs from '../components/ToggleTabs';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 
 const STATUS_STYLES = {
@@ -30,6 +31,9 @@ function SkeletonRow() {
 
 export default function Products() {
   const [categories, setCategories] = useState([]);
+  // 'regular' = normal products, 'other' = special / temporary items
+  const [tab, setTab] = useState('regular');
+  const isOtherTab = tab === 'other';
 
   const [searchInput, setSearchInput] = useState('');
   const search = useDebouncedValue(searchInput);
@@ -46,10 +50,10 @@ export default function Products() {
 
   const fetchProducts = useCallback(async () => {
     const { data } = await api.get('/products', {
-      params: { search, category, status, lowStockOnly: lowStockOnly ? 'true' : 'false' },
+      params: { search, category, status, lowStockOnly: !isOtherTab && lowStockOnly ? 'true' : 'false', kind: tab },
     });
     return data;
-  }, [search, category, status, lowStockOnly]);
+  }, [search, category, status, lowStockOnly, tab, isOtherTab]);
 
   const { data: products, loading, error, reload: load } = useApiResource(fetchProducts);
 
@@ -109,9 +113,24 @@ export default function Products() {
           onClick={openAdd}
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-sm font-semibold"
         >
-          <Plus size={16} /> Add Product
+          <Plus size={16} /> {isOtherTab ? 'Add Special Item' : 'Add Product'}
         </button>
       </div>
+
+      <ToggleTabs
+        value={tab}
+        onChange={(v) => { setTab(v); setLowStockOnly(false); }}
+        options={[
+          { value: 'regular', label: 'Products' },
+          { value: 'other', label: 'Others' },
+        ]}
+      />
+      {isOtherTab && (
+        <p className="text-sm text-muted-light dark:text-muted-dark">
+          Special or temporary items. No stock is kept for them, and their price can be changed on a bill.
+          To stop selling one, edit it and choose <b>Hidden</b>.
+        </p>
+      )}
 
       {notice && (
         <div
@@ -125,7 +144,7 @@ export default function Products() {
         </div>
       )}
 
-      {lowStockCount > 0 && !lowStockOnly && (
+      {!isOtherTab && lowStockCount > 0 && !lowStockOnly && (
         <button
           onClick={() => setLowStockOnly(true)}
           className="w-full flex items-center gap-2 px-4 py-2.5 rounded-lg bg-amber-50 dark:bg-amber-500/10 text-[color:var(--color-balance-owing)] text-sm text-left hover:brightness-95 dark:hover:brightness-110 transition-[filter]"
@@ -165,10 +184,12 @@ export default function Products() {
           <option value="discontinued">Discontinued</option>
         </select>
 
-        <label className="inline-flex items-center gap-2 px-3 py-2.5 rounded-lg border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark text-sm cursor-pointer">
-          <input type="checkbox" checked={lowStockOnly} onChange={(e) => setLowStockOnly(e.target.checked)} />
-          Low stock only
-        </label>
+        {!isOtherTab && (
+          <label className="inline-flex items-center gap-2 px-3 py-2.5 rounded-lg border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark text-sm cursor-pointer">
+            <input type="checkbox" checked={lowStockOnly} onChange={(e) => setLowStockOnly(e.target.checked)} />
+            Low stock only
+          </label>
+        )}
       </div>
 
       {error ? (
@@ -190,10 +211,10 @@ export default function Products() {
                 <tr>
                   <th className="px-4 py-3 text-left text-xs font-semibold text-muted-light dark:text-muted-dark uppercase">Name</th>
                   <th className="px-4 py-3 text-left text-xs font-semibold text-muted-light dark:text-muted-dark uppercase">Category</th>
-                  <th className="px-4 py-3 text-left text-xs font-semibold text-muted-light dark:text-muted-dark uppercase">Supplier</th>
+                  {!isOtherTab && <th className="px-4 py-3 text-left text-xs font-semibold text-muted-light dark:text-muted-dark uppercase">Supplier</th>}
                   <th className="px-4 py-3 text-left text-xs font-semibold text-muted-light dark:text-muted-dark uppercase">Price</th>
-                  <th className="px-4 py-3 text-left text-xs font-semibold text-muted-light dark:text-muted-dark uppercase">Stock</th>
-                  <th className="px-4 py-3 text-left text-xs font-semibold text-muted-light dark:text-muted-dark uppercase">Expiry</th>
+                  {!isOtherTab && <th className="px-4 py-3 text-left text-xs font-semibold text-muted-light dark:text-muted-dark uppercase">Stock</th>}
+                  {!isOtherTab && <th className="px-4 py-3 text-left text-xs font-semibold text-muted-light dark:text-muted-dark uppercase">Expiry</th>}
                   <th className="px-4 py-3 text-left text-xs font-semibold text-muted-light dark:text-muted-dark uppercase">Status</th>
                   <th className="px-4 py-3"></th>
                 </tr>
@@ -202,38 +223,46 @@ export default function Products() {
                 {loading ? (
                   Array.from({ length: 6 }).map((_, i) => <SkeletonRow key={i} />)
                 ) : productList.length === 0 ? (
-                  <tr><td colSpan={8} className="text-center py-10 text-muted-light dark:text-muted-dark">
-                    No products found{search && ` for "${search}"`}.
+                  <tr><td colSpan={isOtherTab ? 5 : 8} className="text-center py-10 text-muted-light dark:text-muted-dark">
+                    {isOtherTab ? 'No special items yet. Tap "Add Special Item" to add one.' : <>No products found{search && ` for "${search}"`}.</>}
                   </td></tr>
                 ) : (
                   productList.map((p) => (
                     <tr key={p.id} className="border-b border-border-light dark:border-border-dark last:border-0 hover:bg-bg-light dark:hover:bg-white/[0.02] transition-colors">
                       <td className="px-4 py-3 font-medium">{p.name}</td>
                       <td className="px-4 py-3 text-muted-light dark:text-muted-dark">{p.category || '—'}</td>
-                      <td className="px-4 py-3 text-muted-light dark:text-muted-dark">{p.supplier || '—'}</td>
+                      {!isOtherTab && <td className="px-4 py-3 text-muted-light dark:text-muted-dark">{p.supplier || '—'}</td>}
                       <td className="px-4 py-3">₹{p.default_price}</td>
-                      <td className="px-4 py-3">
-                        <span className={p.is_low_stock ? 'text-[color:var(--color-balance-overdue)] font-semibold' : ''}>
-                          {p.available_stock} {p.unit}
-                        </span>
-                        {p.is_low_stock && <AlertTriangle size={13} className="inline ml-1 text-[color:var(--color-balance-overdue)]" />}
-                      </td>
-                      <td className="px-4 py-3 text-muted-light dark:text-muted-dark">
-                        {p.expiry_date ? new Date(p.expiry_date).toLocaleDateString('en-IN') : '—'}
-                      </td>
+                      {!isOtherTab && (
+                        <td className="px-4 py-3">
+                          <span className={p.is_low_stock ? 'text-[color:var(--color-balance-overdue)] font-semibold' : ''}>
+                            {p.available_stock} {p.unit}
+                          </span>
+                          {p.is_low_stock && <AlertTriangle size={13} className="inline ml-1 text-[color:var(--color-balance-overdue)]" />}
+                        </td>
+                      )}
+                      {!isOtherTab && (
+                        <td className="px-4 py-3 text-muted-light dark:text-muted-dark">
+                          {p.expiry_date ? new Date(p.expiry_date).toLocaleDateString('en-IN') : '—'}
+                        </td>
+                      )}
                       <td className="px-4 py-3">
                         <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${STATUS_STYLES[p.status]}`}>
-                          {p.status}
+                          {isOtherTab && p.status === 'discontinued' ? 'hidden' : p.status}
                         </span>
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1">
-                          <button onClick={() => setStockModalProduct(p)} className="p-2 rounded-lg hover:bg-brand-50 dark:hover:bg-white/5" title="Update stock">
-                            <PackagePlus size={15} />
-                          </button>
-                          <button onClick={() => setHistoryProduct(p)} className="p-2 rounded-lg hover:bg-brand-50 dark:hover:bg-white/5" title="Stock history">
-                            <History size={15} />
-                          </button>
+                          {!isOtherTab && (
+                            <>
+                              <button onClick={() => setStockModalProduct(p)} className="p-2 rounded-lg hover:bg-brand-50 dark:hover:bg-white/5" title="Update stock">
+                                <PackagePlus size={15} />
+                              </button>
+                              <button onClick={() => setHistoryProduct(p)} className="p-2 rounded-lg hover:bg-brand-50 dark:hover:bg-white/5" title="Stock history">
+                                <History size={15} />
+                              </button>
+                            </>
+                          )}
                           <button onClick={() => openEdit(p)} className="p-2 rounded-lg hover:bg-brand-50 dark:hover:bg-white/5" title="Edit">
                             <Pencil size={15} />
                           </button>
@@ -252,7 +281,7 @@ export default function Products() {
       )}
 
       {formModalOpen && (
-        <ProductFormModal product={editingProduct} onClose={() => setFormModalOpen(false)} onSaved={handleFormSaved} />
+        <ProductFormModal product={editingProduct} isOther={isOtherTab} onClose={() => setFormModalOpen(false)} onSaved={handleFormSaved} />
       )}
       {stockModalProduct && (
         <StockUpdateModal product={stockModalProduct} onClose={() => setStockModalProduct(null)} onSaved={handleStockSaved} />

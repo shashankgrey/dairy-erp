@@ -4,7 +4,10 @@ import api from '../lib/api';
 
 const EMPTY_FORM = { name: '', unit: '', default_price: '', category: '', supplier: '', low_stock_threshold: '5', status: 'active' };
 
-export default function ProductFormModal({ product, onClose, onSaved }) {
+// isOther: adding from the Others tab (special / temporary items: no
+// stock tracking, price can be changed on a bill).
+export default function ProductFormModal({ product, isOther: isOtherProp = false, onClose, onSaved }) {
+  const isOther = product ? !!product.is_other : isOtherProp;
   const [form, setForm] = useState(EMPTY_FORM);
   const [errors, setErrors] = useState({});
   const [serverError, setServerError] = useState('');
@@ -47,6 +50,7 @@ export default function ProductFormModal({ product, onClose, onSaved }) {
         ...form,
         default_price: parseFloat(form.default_price),
         low_stock_threshold: form.low_stock_threshold === '' ? 5 : parseFloat(form.low_stock_threshold),
+        is_other: isOther,
       };
       if (product) {
         await api.put(`/products/${product.id}`, payload);
@@ -84,24 +88,30 @@ export default function ProductFormModal({ product, onClose, onSaved }) {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <div className="w-full max-w-md bg-surface-light dark:bg-surface-dark rounded-xl shadow-xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between px-5 py-4 border-b border-border-light dark:border-border-dark">
-          <h2 className="font-semibold">{product ? 'Edit Product' : 'Add Product'}</h2>
+          <h2 className="font-semibold">{isOther ? (product ? 'Edit Special Item' : 'Add Special Item') : (product ? 'Edit Product' : 'Add Product')}</h2>
           <button onClick={onClose}><X size={20} /></button>
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {field('name', 'Product Name', 'text', 'Milk')}
+          {isOther && (
+            <p className="text-sm rounded-lg px-3 py-2 bg-brand-50 dark:bg-brand-500/10 text-brand-500 dark:text-brand-400">
+              Special / temporary item: no stock to keep, and its price can be changed on a bill.
+            </p>
+          )}
+
+          {field('name', isOther ? 'Item Name' : 'Product Name', 'text', isOther ? 'Festival laddu box' : 'Milk')}
 
           <div className="grid grid-cols-2 gap-3">
-            {field('category', 'Category', 'text', 'Dairy')}
-            {field('unit', 'Unit', 'text', 'litre, kg...')}
+            {field('category', 'Category', 'text', isOther ? 'Sweets' : 'Dairy')}
+            {field('unit', 'Unit', 'text', isOther ? 'piece, box, kg...' : 'litre, kg...')}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            {field('default_price', 'Price (₹)', 'number')}
-            {field('low_stock_threshold', 'Low Stock Alert Below', 'number')}
+            {field('default_price', isOther ? 'Usual Price (₹)' : 'Price (₹)', 'number')}
+            {!isOther && field('low_stock_threshold', 'Low Stock Alert Below', 'number')}
           </div>
 
-          {field('supplier', 'Supplier', 'text', 'Local Farm Co-op')}
+          {!isOther && field('supplier', 'Supplier', 'text', 'Local Farm Co-op')}
 
           {product && (
             <div>
@@ -112,7 +122,7 @@ export default function ProductFormModal({ product, onClose, onSaved }) {
                 className="w-full px-3 py-2.5 rounded-lg border border-border-light dark:border-border-dark bg-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
               >
                 <option value="active">Active</option>
-                <option value="discontinued">Discontinued</option>
+                <option value="discontinued">{isOther ? 'Hidden (not shown in Billing)' : 'Discontinued'}</option>
               </select>
             </div>
           )}

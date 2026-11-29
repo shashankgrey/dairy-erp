@@ -1,12 +1,13 @@
 const pool = require('../config/db');
 
-// GET /api/products?search=&category=&status=&lowStockOnly=true
+// GET /api/products?search=&category=&status=&lowStockOnly=true&kind=regular|other
 async function listProducts(req, res) {
   const {
     search = '',
     category = '',
     status = '',
-    lowStockOnly = 'false'
+    lowStockOnly = 'false',
+    kind = '',
   } = req.query;
 
   const conditions = [];
@@ -32,9 +33,13 @@ async function listProducts(req, res) {
     conditions.push(`status = $${params.length}`);
   }
 
+  // Products tab vs Others tab (no kind = everything, e.g. for Billing)
+  if (kind === 'other') conditions.push('is_other');
+  if (kind === 'regular') conditions.push('NOT is_other');
+
   if (lowStockOnly === 'true') {
     conditions.push(
-      'available_stock <= low_stock_threshold'
+      'NOT is_other AND available_stock <= low_stock_threshold'
     );
   }
 
@@ -46,7 +51,7 @@ async function listProducts(req, res) {
     `
     SELECT
       *,
-      (available_stock <= low_stock_threshold) AS is_low_stock
+      (NOT is_other AND available_stock <= low_stock_threshold) AS is_low_stock
     FROM products
     ${whereClause}
     ORDER BY name
@@ -64,7 +69,7 @@ async function getProduct(req, res) {
     `
     SELECT
       *,
-      (available_stock <= low_stock_threshold) AS is_low_stock
+      (NOT is_other AND available_stock <= low_stock_threshold) AS is_low_stock
     FROM products
     WHERE id = $1
     `,
@@ -92,7 +97,8 @@ async function createProduct(req, res) {
     category,
     supplier,
     low_stock_threshold,
-    status
+    status,
+    is_other
   } = req.body;
 
   const result = await pool.query(
@@ -104,9 +110,10 @@ async function createProduct(req, res) {
       category,
       supplier,
       low_stock_threshold,
-      status
+      status,
+      is_other
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
     RETURNING *
     `,
     [
@@ -116,7 +123,8 @@ async function createProduct(req, res) {
       category || null,
       supplier || null,
       low_stock_threshold ?? 5,
-      status || 'active'
+      status || 'active',
+      is_other === true
     ]
   );
 
@@ -133,7 +141,8 @@ async function updateProduct(req, res) {
     category,
     supplier,
     low_stock_threshold,
-    status
+    status,
+    is_other
   } = req.body;
 
   const result = await pool.query(
@@ -146,7 +155,8 @@ async function updateProduct(req, res) {
       category = $4,
       supplier = $5,
       low_stock_threshold = $6,
-      status = COALESCE($7, status)
+      status = COALESCE($7, status),
+      is_other = COALESCE($9, is_other)
     WHERE id = $8
     RETURNING *
     `,
@@ -158,7 +168,8 @@ async function updateProduct(req, res) {
       supplier || null,
       low_stock_threshold ?? 5,
       status || null,
-      req.params.id
+      req.params.id,
+      typeof is_other === 'boolean' ? is_other : null
     ]
   );
 

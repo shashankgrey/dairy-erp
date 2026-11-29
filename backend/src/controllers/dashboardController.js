@@ -106,11 +106,11 @@ async function getDairyToday(req, res) {
         (SELECT COUNT(DISTINCT COALESCE(customer_id::text, walk_in_customer_name))
            FROM purchases WHERE purchase_date = CURRENT_DATE) AS served_today,
         (SELECT COUNT(*) FROM purchases WHERE purchase_date = CURRENT_DATE) AS entries_today,
-        (SELECT COUNT(*) FROM products WHERE status = 'active'
+        (SELECT COUNT(*) FROM products WHERE status = 'active' AND NOT is_other
            AND available_stock <= low_stock_threshold) AS low_stock
     `),
     pool.query(`
-      SELECT pr.id, pr.name, pr.unit, pr.available_stock, pr.low_stock_threshold,
+      SELECT pr.id, pr.name, pr.unit, pr.available_stock, pr.low_stock_threshold, pr.is_other,
              COALESCE(s.qty, 0) AS sold_today,
              COALESCE(r.qty, 0) AS received_today
       FROM products pr
@@ -133,7 +133,8 @@ async function getDairyToday(req, res) {
       name: p.name,
       unit: p.unit,
       stock: Number(p.available_stock),
-      lowStock: Number(p.available_stock) <= Number(p.low_stock_threshold),
+      isOther: p.is_other,
+      lowStock: !p.is_other && Number(p.available_stock) <= Number(p.low_stock_threshold),
       soldToday: Number(p.sold_today),
       receivedToday: Number(p.received_today),
     })),

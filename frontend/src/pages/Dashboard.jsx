@@ -133,7 +133,7 @@ export default function Dashboard() {
                     <td className="px-4 py-3 text-right font-semibold">{p.soldToday ? `${qty(p.soldToday)} ${p.unit}` : '—'}</td>
                     {FEATURES.suppliers && <td className="px-4 py-3 text-right">{p.receivedToday ? `${qty(p.receivedToday)} ${p.unit}` : '—'}</td>}
                     <td className={`px-4 py-3 text-right ${p.lowStock ? 'text-red-600 font-semibold' : ''}`}>
-                      {qty(p.stock)} {p.unit}{p.lowStock ? ' · low' : ''}
+                      {p.isOther ? <span className="text-muted-light dark:text-muted-dark">Special item</span> : <>{qty(p.stock)} {p.unit}{p.lowStock ? ' · low' : ''}</>}
                     </td>
                   </tr>
                 ))}

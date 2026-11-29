@@ -42,7 +42,45 @@ function kindFor(unit) {
   return 'count';
 }
 
-const PRESETS = [0.1, 0.25, 0.5, 1];
+// Size buttons in the picker: milk & other litre items in 250 ml steps,
+// kg items from 100 g.
+function presetsFor(unit) {
+  return kindFor(unit) === 'volume' ? [0.25, 0.5, 0.75, 1] : [0.1, 0.25, 0.5, 1];
+}
+const AMOUNT_PRESETS = [10, 20, 50, 100]; // "₹10 of curd", "₹20 of paneer"...
+
+// Selling by amount: "₹10 of curd" at ₹80/kg. Quantities are kept to
+// 0.01 kg/L, so we look for the quantity (within a few grams, or 2% on
+// big amounts) and
+// per-unit price (within a few paise of the usual rate) that come to
+// EXACTLY the amount asked, rounded in whole paise the way the database
+// rounds. Amounts too small to sell fairly (price off by more than 15%)
+// return null and their button is greyed out.
+function fromAmount(amount, rate) {
+  const A = Math.round(Number(amount) * 100); // paise
+  if (!(A > 0) || !(rate > 0)) return null;
+  const q0 = Math.round((A / 100 / rate) * 100); // quantity in hundredths
+  const reach = Math.max(5, Math.round(q0 * 0.02)); // a few grams, or up to 2% on big amounts
+  let best = null; // exact match, closest to the usual rate
+  let near = null; // otherwise: off by the fewest paise
+  for (let dq = -reach; dq <= reach; dq += 1) {
+    const qi = q0 + dq;
+    if (qi < 1) continue;
+    const ideal = (A * 100) / qi; // price in paise that would be exact
+    for (const pi of [Math.floor(ideal), Math.ceil(ideal), Math.floor(ideal) - 1, Math.ceil(ideal) + 1]) {
+      if (pi <= 0) continue;
+      const shift = Math.abs(pi / 100 - rate) / rate;
+      const off = Math.abs(Math.round((qi * pi) / 100) - A);
+      const c = { qty: qi / 100, price: pi / 100, shift, off };
+      if (off === 0 && (!best || shift < best.shift)) best = c;
+      if (!near || off < near.off || (off === near.off && shift < near.shift)) near = c;
+    }
+  }
+  const pick = best || near;
+  if (!pick || pick.shift > 0.15) return null; // too small to sell fairly
+  return { qty: pick.qty, price: pick.price };
+}
+const OTHERS = 'Others'; // Billing chip for special / temporary items
 
 // 0.25 litre -> "250 ml", 1.5 kg -> "1.5 kg", 2 packet -> "2 packet"
 function qtyLabel(q, unit) {
@@ -91,6 +129,25 @@ export default function Billing() {
   const [picker, setPicker] = useState(null); // product whose size picker is open
   const [customQty, setCustomQty] = useState('');
   const [steps, setSteps] = useState({}); // { [productId]: last size picked }
+  const [prices, setPrices] = useState({}); // { [productId]: price typed for this bill (bulk rate, special item) }
+  const [editingPrice, setEditingPrice] = useState(null); // product id whose price box is open
+  const [priceDraft, setPriceDraft] = useState('');
+  const [amounts, setAmounts] = useState({}); // { [productId]: ₹ amount } for lines sold by amount
+  const [amountDrafts, setAmountDrafts] = useState({}); // what's being typed in a line's ₹ box
+  const [customAmount, setCustomAmount] = useState('');
+
+  function openPriceEdit(p) {
+    setPriceDraft(String(prices[p.id] ?? Number(p.default_price)));
+    setEditingPrice(p.id);
+  }
+
+  // Keeps the typed price (Enter, tapping away, or Done).
+  function commitPrice() {
+    const id = editingPrice;
+    const v = round2(Number(priceDraft));
+    if (id != null && Number.isFinite(v) && v > 0) setPrices((pr) => ({ ...pr, [id]: v }));
+    setEditingPrice(null);
+  }
   const pickerRef = useRef(null);
 
   // ---------- data ----------
@@ -120,14 +177,18 @@ export default function Billing() {
   const todayCustomers = new Set((todayData ?? []).map((e) => e.customer_name)).size;
 
   const categories = useMemo(() => {
-    const set = new Set(products.map((p) => p.category).filter(Boolean));
-    return ['All', ...[...set].sort()];
+    const set = new Set(products.filter((p) => !p.is_other).map((p) => p.category).filter(Boolean));
+    const list = ['All', ...[...set].sort()];
+    if (products.some((p) => p.is_other)) list.push(OTHERS);
+    return list;
   }, [products]);
 
   const visibleProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter(
-      (p) => (category === 'All' || p.category === category) && (!q || p.name.toLowerCase().includes(q))
+      (p) => (category === 'All'
+        || (category === OTHERS ? p.is_other : !p.is_other && p.category === category))
+        && (!q || p.name.toLowerCase().includes(q))
     );
   }, [products, search, category]);
 
@@ -148,11 +209,61 @@ export default function Billing() {
   const lines = Object.entries(basket)
     .map(([id, qty]) => ({ product: productById.get(Number(id)), qty }))
     .filter((l) => l.product);
-  const total = round2(lines.reduce((s, l) => s + l.qty * Number(l.product.default_price), 0));
+  // Any item can be given a different price on this bill (e.g. a bulk rate);
+  // otherwise its set price is used. The set price itself never changes.
+  const priceOf = (p) => (prices[p.id] != null ? prices[p.id] : Number(p.default_price));
+  // A line's total rounded to the paisa exactly as the database stores it,
+  // so the screen, the saved bill and the customer's balance always agree.
+  const lineTotal = (p, qty) => Math.round((Math.round(qty * 100) * Math.round(priceOf(p) * 100)) / 100) / 100;
+  const total = round2(lines.reduce((s, l) => s + lineTotal(l.product, l.qty), 0));
   const itemCount = lines.length;
 
+  function leaveAmountMode(id) {
+    if (amounts[id] == null) return;
+    setAmounts(({ [id]: _a, ...rest }) => rest);
+    setPrices(({ [id]: _p, ...rest }) => rest);
+  }
+
+  // Sell a line by amount (₹). 0 removes it.
+  function setAmount(p, amount) {
+    const A = Math.round(Number(amount) * 100) / 100;
+    if (!(A > 0)) {
+      setBasket(({ [p.id]: _q, ...rest }) => rest);
+      setAmounts(({ [p.id]: _a, ...rest }) => rest);
+      setPrices(({ [p.id]: _p, ...rest }) => rest);
+      return;
+    }
+    const res = fromAmount(A, Number(p.default_price));
+    if (!res) {
+      setMessage({ ok: false, text: `${money(A)} is too small for ${p.name} (₹${p.default_price} / ${p.unit}).` });
+      return;
+    }
+    if (!p.is_other && res.qty > Number(p.available_stock)) {
+      setMessage({ ok: false, text: `Only ${qtyLabel(p.available_stock, p.unit)} of ${p.name} in stock (worth ${money(Number(p.available_stock) * Number(p.default_price))}).` });
+      return;
+    }
+    setMessage(null);
+    setBasket((b) => ({ ...b, [p.id]: res.qty }));
+    setPrices((pr) => ({ ...pr, [p.id]: res.price }));
+    setAmounts((am) => ({ ...am, [p.id]: A }));
+  }
+
+  // Adds ₹ to a line, whether it was added by amount or by quantity.
+  function addAmount(p, delta) {
+    const current = amounts[p.id] ?? (basket[p.id] ? round2(basket[p.id] * priceOf(p)) : 0);
+    setAmount(p, current + delta);
+  }
+
+  function commitAmountDraft(p) {
+    const draft = amountDrafts[p.id];
+    if (draft == null) return;
+    setAmountDrafts(({ [p.id]: _d, ...rest }) => rest);
+    setAmount(p, Number(draft));
+  }
+
   function setQty(product, qty) {
-    const max = Number(product.available_stock);
+    leaveAmountMode(product.id);
+    const max = product.is_other ? Infinity : Number(product.available_stock);
     let q = round2(Number(qty));
     if (!Number.isFinite(q) || q <= 0) {
       setBasket((b) => {
@@ -179,7 +290,21 @@ export default function Billing() {
       return;
     }
     setCustomQty('');
+    setCustomAmount('');
     setPicker(p);
+  }
+
+  function pickAmount(p, amount) {
+    addAmount(p, amount);
+    setPicker(null);
+  }
+
+  function addCustomAmount(e) {
+    e?.preventDefault();
+    const n = Number(customAmount);
+    if (!picker || !(n > 0)) return;
+    addAmount(picker, n);
+    setPicker(null);
   }
 
   function pickSize(p, size) {
@@ -204,6 +329,8 @@ export default function Billing() {
 
   function clearBill() {
     setBasket({});
+    setPrices({});
+    setAmounts({});
     setMessage(null);
   }
 
@@ -229,10 +356,12 @@ export default function Billing() {
       let skipped = 0;
       for (const it of data.items) {
         const p = productById.get(it.product_id);
-        if (!p || Number(p.available_stock) <= 0) { skipped += 1; continue; }
-        next[p.id] = Math.min(Number(it.quantity), Number(p.available_stock));
+        if (!p || (!p.is_other && Number(p.available_stock) <= 0)) { skipped += 1; continue; }
+        next[p.id] = p.is_other ? Number(it.quantity) : Math.min(Number(it.quantity), Number(p.available_stock));
       }
       setBasket(next);
+      setPrices({});
+      setAmounts({});
       const when = new Date(`${data.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
       setMessage({
         ok: true,
@@ -257,7 +386,11 @@ export default function Billing() {
         customer_id: customer ? customer.id : null,
         walk_in_customer_name: customer ? null : walkInName.trim() || 'Walk-in customer',
         purchase_date: date,
-        items: lines.map((l) => ({ product_id: l.product.id, quantity: l.qty })),
+        items: lines.map((l) => ({
+          product_id: l.product.id,
+          quantity: l.qty,
+          ...(prices[l.product.id] != null && prices[l.product.id] !== Number(l.product.default_price) ? { unit_price: prices[l.product.id] } : {}),
+        })),
       });
       setMessage({
         ok: true,
@@ -268,8 +401,10 @@ export default function Billing() {
       if (customer && data.outstanding_balance != null) {
         setCustomer((c) => ({ ...c, outstanding_balance: data.outstanding_balance }));
       }
-      setLastSaved({ ids: data.purchase_ids, basket, customer, walkInName: walkInName.trim(), total: data.total, name: data.customer_name, at: Date.now() });
+      setLastSaved({ ids: data.purchase_ids, basket, prices, amounts, customer, walkInName: walkInName.trim(), total: data.total, name: data.customer_name, at: Date.now() });
       setBasket({});
+      setPrices({});
+      setAmounts({});
       reloadProducts();
       reloadToday();
     } catch (err) {
@@ -277,7 +412,7 @@ export default function Billing() {
     } finally {
       setSaving(false);
     }
-  }, [canSave, customer, walkInName, date, lines, basket, reloadProducts, reloadToday]);
+  }, [canSave, customer, walkInName, date, lines, basket, prices, amounts, reloadProducts, reloadToday]);
 
   // Hide the Undo button once the undo window has passed.
   useEffect(() => {
@@ -303,6 +438,8 @@ export default function Billing() {
         setWalkInName(lastSaved.walkInName);
       }
       setBasket(lastSaved.basket);
+      setPrices(lastSaved.prices || {});
+      setAmounts(lastSaved.amounts || {});
       setMessage({ ok: true, text: `Undone. ${money(lastSaved.total)} was taken off ${lastSaved.name}'s account. The items are back below if you want to fix and save again.` });
       setLastSaved(null);
       reloadProducts();
@@ -521,7 +658,7 @@ export default function Billing() {
             <div className="grid grid-cols-2 @md:grid-cols-3 @2xl:grid-cols-4 gap-3">
               {visibleProducts.map((p) => {
                 const qty = basket[p.id] || 0;
-                const out = Number(p.available_stock) <= 0;
+                const out = !p.is_other && Number(p.available_stock) <= 0;
                 return (
                   <button
                     key={p.id}
@@ -544,7 +681,7 @@ export default function Billing() {
                       {money(p.default_price)} / {p.unit}
                     </span>
                     <span className={`block text-xs mt-0.5 ${out ? 'text-red-600' : 'text-muted-light dark:text-muted-dark'}`}>
-                      {out ? 'Out of stock' : `${Number(p.available_stock)} ${p.unit} left`}
+                      {p.is_other ? 'Special item' : out ? 'Out of stock' : `${Number(p.available_stock)} ${p.unit} left`}
                     </span>
                   </button>
                 );
@@ -575,10 +712,46 @@ export default function Billing() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="font-medium truncate">{emojiFor(p)} {p.name}</p>
-                      <p className="text-xs text-muted-light dark:text-muted-dark">{money(p.default_price)} / {p.unit}</p>
+                      {amounts[p.id] != null ? (
+                        <p className="text-xs text-brand-500 dark:text-brand-400 font-medium">
+                          Sold by amount · ≈ {qtyLabel(qty, p.unit)}
+                        </p>
+                      ) : editingPrice === p.id ? (
+                        <form
+                          className="flex items-center gap-1 mt-1"
+                          onSubmit={(e) => { e.preventDefault(); commitPrice(); }}
+                        >
+                          <span className="text-xs">₹</span>
+                          <input
+                            autoFocus
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            step="any"
+                            value={priceDraft}
+                            onChange={(e) => setPriceDraft(e.target.value)}
+                            onBlur={commitPrice}
+                            className="w-24 h-9 px-2 rounded-lg border border-brand-500 bg-transparent text-sm font-semibold"
+                            aria-label={`Price per ${p.unit} for ${p.name}`}
+                          />
+                          <span className="text-xs text-muted-light dark:text-muted-dark">/ {p.unit}</span>
+                          <button type="submit" className="ml-1 px-2 h-9 rounded-lg bg-brand-500 text-white text-xs font-semibold">Done</button>
+                        </form>
+                      ) : (
+                        <button
+                          onClick={() => openPriceEdit(p)}
+                          className="text-xs text-brand-500 dark:text-brand-400 underline decoration-dotted underline-offset-2"
+                          title="Change the price for this bill"
+                        >
+                          {money(priceOf(p))} / {p.unit}
+                          {prices[p.id] != null && prices[p.id] !== Number(p.default_price)
+                            ? <span className="no-underline"> (usual {money(p.default_price)})</span>
+                            : ''} · change
+                        </button>
+                      )}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <p className="font-semibold">{money(qty * Number(p.default_price))}</p>
+                      <p className="font-semibold">{money(lineTotal(p, qty))}</p>
                       <button
                         onClick={() => setQty(p, 0)}
                         className="w-9 h-9 rounded-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10 flex items-center justify-center"
@@ -588,6 +761,39 @@ export default function Billing() {
                       </button>
                     </div>
                   </div>
+                  {amounts[p.id] != null ? (
+                    <div className="mt-2 flex items-center gap-2">
+                      <button
+                        onClick={() => addAmount(p, -10)}
+                        className="h-10 px-2 rounded-lg border border-border-light dark:border-border-dark text-sm font-semibold hover:border-brand-500"
+                        aria-label={`₹10 less ${p.name}`}
+                      >
+                        −₹10
+                      </button>
+                      <div className="relative">
+                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-sm text-muted-light dark:text-muted-dark">₹</span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="any"
+                          value={amountDrafts[p.id] ?? amounts[p.id]}
+                          onChange={(e) => setAmountDrafts((d) => ({ ...d, [p.id]: e.target.value }))}
+                          onBlur={() => commitAmountDraft(p)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }}
+                          className="w-20 h-10 pl-5 pr-1 text-center rounded-lg border border-border-light dark:border-border-dark bg-transparent font-semibold"
+                          aria-label={`${p.name} amount in rupees`}
+                        />
+                      </div>
+                      <button
+                        onClick={() => addAmount(p, 10)}
+                        className="h-10 px-2 rounded-lg border border-border-light dark:border-border-dark text-sm font-semibold hover:border-brand-500"
+                        aria-label={`₹10 more ${p.name}`}
+                      >
+                        +₹10
+                      </button>
+                    </div>
+                  ) : (
                   <div className="mt-2 flex items-center gap-2">
                     <button
                       onClick={() => add(p, -stepOf(p))}
@@ -618,6 +824,7 @@ export default function Billing() {
                       {kindFor(p.unit) !== 'count' && qty < 1 && <span className="block text-xs font-semibold text-brand-500 dark:text-brand-400">= {qtyLabel(qty, p.unit)}</span>}
                     </span>
                   </div>
+                  )}
                 </div>
               ))
             )}
@@ -704,7 +911,7 @@ export default function Billing() {
           onClick={() => setPicker(null)}
         >
           <div
-            className="w-full max-w-md bg-surface-light dark:bg-surface-dark rounded-2xl shadow-xl p-5 space-y-4"
+            className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-surface-light dark:bg-surface-dark rounded-2xl shadow-xl p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-label={`How much ${picker.name}?`}
@@ -713,7 +920,7 @@ export default function Billing() {
               <div>
                 <h2 className="text-lg font-bold">{emojiFor(picker)} {picker.name}</h2>
                 <p className="text-sm text-muted-light dark:text-muted-dark">
-                  {money(picker.default_price)} / {picker.unit} · {qtyLabel(picker.available_stock, picker.unit)} left
+                  {money(priceOf(picker))} / {picker.unit} · {picker.is_other ? 'Special item' : `${qtyLabel(picker.available_stock, picker.unit)} left`}
                 </p>
               </div>
               <button onClick={() => setPicker(null)} className="p-2 rounded-lg hover:bg-brand-50 dark:hover:bg-white/5" aria-label="Close">
@@ -721,9 +928,10 @@ export default function Billing() {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              {PRESETS.map((size) => {
-                const tooMuch = size > Number(picker.available_stock);
+            <p className="text-sm font-semibold">By quantity</p>
+            <div className="grid grid-cols-2 gap-3 !mt-2">
+              {presetsFor(picker.unit).map((size) => {
+                const tooMuch = !picker.is_other && size > Number(picker.available_stock);
                 return (
                   <button
                     key={size}
@@ -732,7 +940,7 @@ export default function Billing() {
                     className="py-4 rounded-xl border-2 border-border-light dark:border-border-dark hover:border-brand-500 active:bg-brand-50 dark:active:bg-brand-500/10 disabled:opacity-40 flex flex-col items-center"
                   >
                     <span className="text-2xl font-bold">{qtyLabel(size, picker.unit)}</span>
-                    <span className="text-sm text-muted-light dark:text-muted-dark">{money(size * Number(picker.default_price))}</span>
+                    <span className="text-sm text-muted-light dark:text-muted-dark">{money(size * priceOf(picker))}</span>
                   </button>
                 );
               })}
@@ -764,10 +972,57 @@ export default function Billing() {
                   disabled={!(Number(customQty) > 0)}
                   className="px-5 h-12 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold disabled:opacity-50"
                 >
-                  Add{Number(customQty) > 0 ? ` ${money(round2(Number(customQty)) * Number(picker.default_price))}` : ''}
+                  Add{Number(customQty) > 0 ? ` ${money(round2(Number(customQty)) * priceOf(picker))}` : ''}
                 </button>
               </div>
             </form>
+            <div className="pt-3 border-t border-border-light dark:border-border-dark space-y-2">
+              <p className="text-sm font-semibold">By amount (₹)</p>
+              <div className="grid grid-cols-4 gap-2">
+                {AMOUNT_PRESETS.map((amt) => {
+                  const res = fromAmount(amt, Number(picker.default_price));
+                  const notPossible = !res || (!picker.is_other && res.qty > Number(picker.available_stock));
+                  return (
+                    <button
+                      key={amt}
+                      onClick={() => pickAmount(picker, amt)}
+                      disabled={notPossible}
+                      className="py-3 rounded-xl border-2 border-border-light dark:border-border-dark hover:border-brand-500 active:bg-brand-50 dark:active:bg-brand-500/10 disabled:opacity-40 flex flex-col items-center"
+                    >
+                      <span className="text-xl font-bold">₹{amt}</span>
+                      <span className="text-xs text-muted-light dark:text-muted-dark">{res ? `≈ ${qtyLabel(res.qty, picker.unit)}` : '—'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <form onSubmit={addCustomAmount} className="flex gap-2">
+                <div className="relative flex-1">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-light dark:text-muted-dark font-medium">₹</span>
+                  <input
+                    id="custom-amount"
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    value={customAmount}
+                    onChange={(e) => setCustomAmount(e.target.value)}
+                    placeholder="Type amount, e.g. 30"
+                    aria-label="Amount in rupees"
+                    className="w-full h-12 pl-7 pr-3 rounded-xl border border-border-light dark:border-border-dark bg-transparent text-lg font-semibold"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={!(Number(customAmount) > 0) || !fromAmount(Number(customAmount), Number(picker.default_price))}
+                  className="px-5 h-12 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold disabled:opacity-50"
+                >
+                  Add{Number(customAmount) > 0 && fromAmount(Number(customAmount), Number(picker.default_price))
+                    ? ` ≈ ${qtyLabel(fromAmount(Number(customAmount), Number(picker.default_price)).qty, picker.unit)}`
+                    : ''}
+                </button>
+              </form>
+            </div>
+
           </div>
         </div>
       )}
