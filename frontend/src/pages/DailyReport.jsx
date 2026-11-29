@@ -2,7 +2,6 @@ import { useState, useCallback } from 'react';
 import { AlertCircle, RefreshCw, Download } from 'lucide-react';
 import api from '../lib/api';
 import { useApiResource } from '../hooks/useApiResource';
-import { generateDailyReportPDF } from '../lib/exportUtils';
 import ToggleTabs from '../components/ToggleTabs';
 import { FEATURES } from '../lib/features';
 
@@ -81,7 +80,8 @@ export default function DailyReport() {
 
   // The PDF always has both the customer and supplier sections.
   function handleDownload() {
-    if (report) generateDailyReportPDF(report, { suppliers: FEATURES.suppliers });
+    if (!report) return;
+    import('../lib/exportUtils').then(({ generateDailyReportPDF }) => generateDailyReportPDF(report, { suppliers: FEATURES.suppliers }));
   }
 
   const dairy = report?.dairy;

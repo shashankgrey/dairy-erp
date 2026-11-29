@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { FileDown } from 'lucide-react';
 import api from '../lib/api';
-import { generateBillPDF } from '../lib/exportUtils';
 
 function currentMonthValue() {
   const now = new Date();
@@ -90,7 +89,7 @@ export default function MonthlyBillCard({ customerId }) {
                   <p className="text-muted-light dark:text-muted-dark">Paid this month: ₹{bill.paidThisMonth}</p>
                 </div>
                 <button
-                  onClick={() => generateBillPDF(bill)}
+                  onClick={async () => { const { generateBillPDF } = await import('../lib/exportUtils'); generateBillPDF(bill); }}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-border-light dark:border-border-dark hover:bg-brand-50 dark:hover:bg-white/5 text-sm font-semibold"
                 >
                   <FileDown size={16} /> Download PDF

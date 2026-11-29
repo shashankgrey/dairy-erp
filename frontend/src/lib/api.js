@@ -12,7 +12,27 @@ const api = axios.create({
   '/api',
 });
 
+// ---- "Server is waking up" tracking -------------------------------
+// The backend sleeps when unused (Render free plan) and takes up to a
+// minute to wake. Requests simply wait meanwhile; this lets the app show
+// a friendly message instead of looking frozen.
+let pending = 0;
+const listeners = new Set();
+const notify = () => listeners.forEach((fn) => fn(pending));
+export function onPendingChange(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+// Start waking the server the moment the app opens -- even on the login
+// screen -- so it's ready (or nearly) by the time it's needed.
+export function wakeServer() {
+  api.get('/health').catch(() => {});
+}
+
 api.interceptors.request.use((config) => {
+  pending += 1;
+  notify();
   const token = localStorage.getItem('token');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -20,9 +40,12 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+const done = () => { pending = Math.max(0, pending - 1); notify(); };
+
 api.interceptors.response.use(
-  (response) => response,
+  (response) => { done(); return response; },
   (error) => {
+    done();
     if (error.response?.status === 401) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');

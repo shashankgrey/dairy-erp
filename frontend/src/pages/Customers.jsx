@@ -18,7 +18,6 @@ import api from '../lib/api';
 import BalanceBadge from '../components/BalanceBadge';
 import CustomerFormModal from '../components/CustomerFormModal';
 import ConfirmDialog from '../components/ConfirmDialog';
-import { exportCustomersToExcel } from '../lib/exportUtils';
 import { useApiResource } from '../hooks/useApiResource';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 
@@ -86,6 +85,7 @@ export default function Customers() {
       const { data } = await api.get('/customers', {
         params: { search, status, balance, sortBy, sortOrder, page: 1, limit: 1000 },
       });
+      const { exportCustomersToExcel } = await import('../lib/exportUtils');
       exportCustomersToExcel(data.data);
     } catch (err) {
       console.error('Export failed:', err);

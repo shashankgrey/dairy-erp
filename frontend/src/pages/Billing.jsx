@@ -98,7 +98,7 @@ export default function Billing() {
     const { data } = await api.get('/products', { params: { status: 'active' } });
     return data;
   }, []);
-  const { data: productData, loading: productsLoading, error: productsError, reload: reloadProducts } = useApiResource(fetchProducts);
+  const { data: productData, loading: productsLoading, error: productsError, reload: reloadProducts } = useApiResource(fetchProducts, { cacheKey: 'billing-products' });
   const products = useMemo(() => (productData ?? []).filter((p) => (p.status || 'active') === 'active'), [productData]);
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
 
@@ -108,7 +108,7 @@ export default function Billing() {
     });
     return data.data;
   }, [debouncedCustomerSearch]);
-  const { data: customerData, loading: customersLoading, error: customersError } = useApiResource(fetchCustomers);
+  const { data: customerData, loading: customersLoading, error: customersError } = useApiResource(fetchCustomers, { cacheKey: debouncedCustomerSearch ? undefined : 'billing-customers' });
   const customerList = customerData ?? [];
 
   const fetchToday = useCallback(async () => {
