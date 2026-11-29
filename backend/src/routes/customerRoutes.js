@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const {
   listCustomers,
+  nextCode,
   getCustomer,
   getPurchaseHistory,
   getMonthlyBill,
@@ -18,6 +19,7 @@ const asyncHandler = require('../middleware/asyncHandler');
 router.use(requireAuth);
 
 router.get('/', asyncHandler(listCustomers));
+router.get('/next-code', asyncHandler(nextCode));
 router.get('/:id', asyncHandler(getCustomer));
 router.get('/:id/purchases', validate(purchaseHistoryQuerySchema, 'query'), asyncHandler(getPurchaseHistory));
 router.get('/:id/bill', validate(monthlyBillQuerySchema, 'query'), asyncHandler(getMonthlyBill));

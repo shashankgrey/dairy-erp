@@ -153,8 +153,8 @@ export default function CustomerProfile() {
           <div>
             <div className="flex items-center gap-3 mb-1">
               <h1 className="text-xl font-bold">{customer.full_name}</h1>
-              <span className="font-mono text-xs text-muted-light dark:text-muted-dark px-2 py-0.5 rounded bg-bg-light dark:bg-bg-dark">
-                {customer.customer_code}
+              <span className="font-mono text-sm font-semibold text-muted-light dark:text-muted-dark px-2 py-0.5 rounded bg-bg-light dark:bg-bg-dark">
+                No. {customer.customer_code}
               </span>
               {!customer.active && (
                 <span className="text-xs px-2 py-0.5 rounded bg-red-50 dark:bg-red-500/10 text-red-600">Archived</span>

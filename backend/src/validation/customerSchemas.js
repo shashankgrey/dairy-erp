@@ -7,6 +7,9 @@ const { z } = require('zod');
 // so a non-browser client could send a malformed mobile number or email
 // straight through.
 const customerBodySchema = z.object({
+  // The shop's own customer number (1, 10, 105...). Checked further in
+  // the controller: numbers only, and not already given to someone.
+  customer_code: z.coerce.string().trim().min(1, 'Customer number is required').max(20, 'Customer number is too long'),
   full_name: z.string().trim().min(1, 'Full name is required'),
   mobile_number: z.string().trim().regex(/^\d{10}$/, 'Mobile number must be exactly 10 digits'),
   address: z.string().trim().optional().nullable(),

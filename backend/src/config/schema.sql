@@ -15,7 +15,7 @@ CREATE SEQUENCE IF NOT EXISTS customer_code_seq START 1;
 
 CREATE TABLE IF NOT EXISTS customers (
   id SERIAL PRIMARY KEY,
-  customer_code TEXT UNIQUE,             -- auto-generated, e.g. CUST-0001
+  customer_code TEXT UNIQUE,             -- the shop's own number (1, 10, 105...); entered when adding a customer
   full_name TEXT NOT NULL,
   mobile_number TEXT UNIQUE NOT NULL,
   address TEXT,
@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS customers (
   created_at TIMESTAMP DEFAULT NOW()
 );
 
--- auto-generate customer_code on insert
+-- Fallback only: fills a code if one is ever missing. The app always sends
+-- the number the owner typed.
 CREATE OR REPLACE FUNCTION generate_customer_code() RETURNS TRIGGER AS $$
 BEGIN
   IF NEW.customer_code IS NULL THEN

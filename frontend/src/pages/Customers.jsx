@@ -197,7 +197,7 @@ export default function Customers() {
           <input
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search by name, code, or mobile..."
+            placeholder="Search by number, name or mobile..."
             className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark focus:outline-none focus:ring-2 focus:ring-brand-500 text-sm"
           />
         </div>
@@ -240,7 +240,7 @@ export default function Customers() {
             <table className="w-full text-sm">
               <thead className="border-b border-border-light dark:border-border-dark">
                 <tr>
-                  <SortHeader column="customer_code" label="Code" />
+                  <SortHeader column="customer_code" label="No." />
                   <SortHeader column="full_name" label="Name" />
                   <th className="px-4 py-3 text-left text-xs font-semibold text-muted-light dark:text-muted-dark uppercase">Mobile</th>
                   <SortHeader column="outstanding_balance" label="Balance" />
