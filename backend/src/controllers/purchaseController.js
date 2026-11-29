@@ -70,8 +70,10 @@ async function createBill(req, res) {
 
   // Merge duplicate product lines so stock is checked on the real total.
   const merged = new Map();
+  const priceFor = new Map(); // product_id -> price typed on this bill
   for (const it of items) {
     merged.set(it.product_id, Math.round(((merged.get(it.product_id) || 0) + Number(it.quantity)) * 100) / 100);
+    if (it.unit_price != null) priceFor.set(it.product_id, Number(it.unit_price));
   }
   const productIds = [...merged.keys()];
 
@@ -91,7 +93,7 @@ async function createBill(req, res) {
 
     // Lock in id order so two bills at once cannot deadlock.
     const found = await client.query(
-      'SELECT id, name, unit, default_price, available_stock, status FROM products WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE',
+      'SELECT id, name, unit, default_price, available_stock, status, is_other FROM products WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE',
       [productIds]
     );
     const byId = new Map(found.rows.map((p) => [p.id, p]));
@@ -107,7 +109,7 @@ async function createBill(req, res) {
         await client.query('ROLLBACK');
         return res.status(400).json({ error: `${p.name} is not active any more. Remove it from the bill.` });
       }
-      if (parseFloat(p.available_stock) < qty) {
+      if (!p.is_other && parseFloat(p.available_stock) < qty) {
         await client.query('ROLLBACK');
         return res.status(400).json({
           error: `Not enough stock: only ${p.available_stock} ${p.unit} of ${p.name} left`,
@@ -120,13 +122,16 @@ async function createBill(req, res) {
     for (const id of productIds) {
       const p = byId.get(id);
       const qty = merged.get(id);
+      // The owner may change an item's price on a bill (bulk rate, special
+      // item); otherwise the product's set price is used.
+      const price = priceFor.has(id) ? priceFor.get(id) : parseFloat(p.default_price);
       const r = await client.query(
         `INSERT INTO purchases (customer_id, walk_in_customer_name, product_id, quantity, unit_price, purchase_date)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-        [customer_id || null, customer_id ? null : customerName, id, qty, p.default_price, purchase_date]
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, total_amount`,
+        [customer_id || null, customer_id ? null : customerName, id, qty, price, purchase_date]
       );
       purchaseIds.push(r.rows[0].id);
-      total += qty * parseFloat(p.default_price);
+      total += Number(r.rows[0].total_amount); // the line total exactly as stored
     }
 
     let outstanding = null;

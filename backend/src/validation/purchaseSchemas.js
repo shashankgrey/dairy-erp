@@ -62,6 +62,8 @@ const billBodySchema = z.object({
   items: z.array(z.object({
     product_id: z.coerce.number().int().positive(),
     quantity: billQuantity,
+    // Optional: this bill's price per unit (bulk rate etc.). Omitted = the product's set price.
+    unit_price: z.coerce.number().positive('Price must be more than 0').max(1000000).optional(),
   })).min(1, 'Add at least one item to the bill').max(60, 'Too many items in one bill'),
 }).superRefine((d, ctx) => {
   if (!d.customer_id && !d.walk_in_customer_name) {

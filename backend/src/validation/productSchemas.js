@@ -23,6 +23,8 @@ const productBodySchema = z.object({
   supplier: z.string().trim().optional().nullable(),
   low_stock_threshold: z.coerce.number().nonnegative('low_stock_threshold cannot be negative').optional(),
   status: statusField,
+  // true = an Others-tab item (special / temporary, no stock tracking)
+  is_other: z.boolean().optional(),
 });
 
 const stockMovementSchema = z.object({

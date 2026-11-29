@@ -60,6 +60,9 @@ CREATE TABLE IF NOT EXISTS products (
 
 -- Migration: add these columns if this table already existed without them (older installs)
 ALTER TABLE products ADD COLUMN IF NOT EXISTS category TEXT;
+-- "Others" tab: special / temporary items. No stock is tracked for them,
+-- and their price may be changed on an individual bill.
+ALTER TABLE products ADD COLUMN IF NOT EXISTS is_other BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS supplier TEXT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS available_stock NUMERIC(10,2) NOT NULL DEFAULT 0;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS low_stock_threshold NUMERIC(10,2) NOT NULL DEFAULT 10;
@@ -177,11 +180,12 @@ CREATE OR REPLACE FUNCTION apply_purchase_to_stock() RETURNS TRIGGER AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.product_id IS NOT NULL THEN
-      UPDATE products SET available_stock = available_stock - NEW.quantity WHERE id = NEW.product_id;
+      -- Items in the Others tab have no stock to keep.
+      UPDATE products SET available_stock = available_stock - NEW.quantity WHERE id = NEW.product_id AND NOT is_other;
     END IF;
   ELSIF TG_OP = 'DELETE' THEN
     IF OLD.product_id IS NOT NULL THEN
-      UPDATE products SET available_stock = available_stock + OLD.quantity WHERE id = OLD.product_id;
+      UPDATE products SET available_stock = available_stock + OLD.quantity WHERE id = OLD.product_id AND NOT is_other;
     END IF;
   END IF;
   RETURN NULL;
