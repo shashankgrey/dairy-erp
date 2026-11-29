@@ -1,3 +1,4 @@
+import { clearApiCache } from '../hooks/useApiResource';
 import { createContext, useContext, useState } from 'react';
 import api from '../lib/api';
 
@@ -24,6 +25,7 @@ export function AuthProvider({ children }) {
   }
 
   function logout() {
+    clearApiCache();
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     setUser(null);

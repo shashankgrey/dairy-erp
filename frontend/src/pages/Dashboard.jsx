@@ -38,7 +38,7 @@ export default function Dashboard() {
     const { data } = await api.get('/dashboard/today');
     return data;
   }, []);
-  const { data: stats, loading, error, reload } = useApiResource(fetchToday);
+  const { data: stats, loading, error, reload } = useApiResource(fetchToday, { cacheKey: 'dashboard-today' });
   const products = stats?.products ?? [];
 
   if (error) {

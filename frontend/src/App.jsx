@@ -14,6 +14,7 @@ import SupplierProfile from './pages/SupplierProfile';
 import Reminders from './pages/Reminders';
 import DailyReport from './pages/DailyReport';
 import { FEATURES } from './lib/features';
+import ServerWakeBanner from './components/ServerWakeBanner';
 import Settings from './pages/Settings';
 
 function Protected({ children }) {
@@ -29,6 +30,7 @@ export default function App() {
     <ThemeProvider>
       <AuthProvider>
         <BrowserRouter>
+          <ServerWakeBanner />
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/" element={<Protected><Dashboard /></Protected>} />
