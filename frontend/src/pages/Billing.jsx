@@ -387,7 +387,7 @@ export default function Billing() {
                     </span>
                     <span className="block text-xs text-muted-light dark:text-muted-dark">
                       {customer
-                        ? `Owes ${money(customer.outstanding_balance)} so far`
+                        ? `No. ${customer.customer_code} · Owes ${money(customer.outstanding_balance)}`
                         : 'Tap here to choose a regular customer'}
                     </span>
                   </span>
@@ -434,7 +434,14 @@ export default function Billing() {
                     autoFocus
                     value={customerSearch}
                     onChange={(e) => setCustomerSearch(e.target.value)}
-                    placeholder="Search by name or code"
+                    onKeyDown={(e) => {
+                      // Enter picks the top match: type "10", press Enter.
+                      if (e.key === 'Enter' && customerList.length && debouncedCustomerSearch === customerSearch) {
+                        e.preventDefault();
+                        pickCustomer(customerList[0]);
+                      }
+                    }}
+                    placeholder="Type customer number or name"
                     className="w-full pl-9 pr-3 py-2 rounded-md bg-transparent outline-none"
                   />
                 </div>
@@ -450,7 +457,10 @@ export default function Billing() {
                       onClick={() => pickCustomer(c)}
                       className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-brand-50 dark:hover:bg-white/5 border-b last:border-0 border-border-light dark:border-border-dark"
                     >
-                      <span className="font-medium truncate">{c.full_name}</span>
+                      <span className="flex items-center gap-3 min-w-0">
+                        <span className="shrink-0 min-w-10 px-2 py-1 rounded-md bg-brand-50 dark:bg-brand-500/10 text-brand-500 dark:text-brand-400 text-sm font-bold text-center">{c.customer_code}</span>
+                        <span className="font-medium truncate">{c.full_name}</span>
+                      </span>
                       <span className="text-xs text-muted-light dark:text-muted-dark shrink-0">
                         {Number(c.outstanding_balance) > 0 ? `Owes ${money(c.outstanding_balance)}` : 'Clear'}
                       </span>

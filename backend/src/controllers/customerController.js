@@ -8,6 +8,39 @@ const SORTABLE_COLUMNS = [
   'created_at',
 ];
 
+// The shop's own customer numbers: digits only, stored without leading
+// zeros so "007" and "7" can't both exist. Old auto codes (CUST-0001)
+// stay valid as long as they aren't changed.
+function normalizeCode(raw) {
+  const s = String(raw ?? '').trim();
+  return /^\d{1,9}$/.test(s) ? String(Number(s)) : null;
+}
+
+// Returns an error message, or null if the number can be used.
+async function checkCode(code, { ignoreId = null, existingCode = null } = {}) {
+  if (existingCode !== null && code === existingCode) return null; // unchanged
+  if (!normalizeCode(code)) return 'Customer number must be digits only, for example 1, 10 or 105';
+  const r = await pool.query(
+    'SELECT id, full_name, active FROM customers WHERE customer_code = $1 AND ($2::int IS NULL OR id <> $2)',
+    [normalizeCode(code), ignoreId]
+  );
+  if (r.rows.length) {
+    const c = r.rows[0];
+    return `Number ${normalizeCode(code)} is already given to ${c.full_name}${c.active ? '' : ' (archived)'}`;
+  }
+  return null;
+}
+
+// GET /api/customers/next-code -- suggestion for the Add Customer form:
+// one more than the highest number used so far.
+async function nextCode(req, res) {
+  const r = await pool.query(
+    `SELECT COALESCE(MAX(customer_code::bigint), 0) + 1 AS next
+     FROM customers WHERE customer_code ~ '^[0-9]{1,9}$'`
+  );
+  res.json({ next: String(r.rows[0].next) });
+}
+
 // GET /api/customers?search=&page=1&limit=20&sortBy=full_name&sortOrder=asc&status=active|archived|all&balance=owing|clear
 async function listCustomers(req, res) {
   const {
@@ -27,6 +60,11 @@ async function listCustomers(req, res) {
   const sortDir = sortOrder.toLowerCase() === 'desc'
     ? 'DESC'
     : 'ASC';
+
+  // Customer numbers sort as numbers (2 before 10), old text codes after.
+  const orderBy = sortColumn === 'customer_code'
+    ? `CASE WHEN c.customer_code ~ '^[0-9]{1,9}$' THEN c.customer_code::bigint END ${sortDir} NULLS LAST, c.customer_code ${sortDir}`
+    : `${sortColumn} ${sortDir}`;
 
   const pageNum = Math.max(1, parseInt(page) || 1);
 
@@ -75,6 +113,13 @@ async function listCustomers(req, res) {
 
   const total = parseInt(countResult.rows[0].count);
 
+  // Typing a number (e.g. "10") puts customer No. 10 at the top.
+  let exactFirst = '';
+  if (/^\d+$/.test(search.trim())) {
+    params.push(normalizeCode(search.trim()) ?? search.trim());
+    exactFirst = `(c.customer_code = $${params.length}::text) DESC, `;
+  }
+
   params.push(pageSize, offset);
 
   const dataResult = await pool.query(
@@ -94,7 +139,7 @@ async function listCustomers(req, res) {
        GROUP BY customer_id
      ) pay ON pay.customer_id = c.id
      ${whereClause}
-     ORDER BY ${sortColumn} ${sortDir}
+     ORDER BY ${exactFirst}${orderBy}
      LIMIT $${params.length - 1}
      OFFSET $${params.length}`,
     params
@@ -200,22 +245,29 @@ async function createCustomer(req, res) {
       });
     }
 
+    const codeError = await checkCode(req.body.customer_code, { ignoreId: match.id, existingCode: match.customer_code });
+    if (codeError) return res.status(409).json({ error: codeError });
+    const code = normalizeCode(req.body.customer_code) ?? match.customer_code;
+
     const restored = await pool.query(
       `UPDATE customers
-       SET active = true, full_name = $1, address = $2, email = $3, notes = $4
-       WHERE id = $5
+       SET active = true, full_name = $1, address = $2, email = $3, notes = $4, customer_code = $5
+       WHERE id = $6
        RETURNING *`,
-      [full_name, address || null, email || null, notes || null, match.id]
+      [full_name, address || null, email || null, notes || null, code, match.id]
     );
 
     return res.status(201).json({ ...restored.rows[0], restored: true });
   }
 
+  const codeError = await checkCode(req.body.customer_code);
+  if (codeError) return res.status(409).json({ error: codeError });
+
   const result = await pool.query(
-    `INSERT INTO customers (full_name, mobile_number, address, email, notes)
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO customers (customer_code, full_name, mobile_number, address, email, notes)
+     VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING *`,
-    [full_name, mobile_number, address || null, email || null, notes || null]
+    [normalizeCode(req.body.customer_code), full_name, mobile_number, address || null, email || null, notes || null]
   );
 
   res.status(201).json({ ...result.rows[0], restored: false });
@@ -236,12 +288,21 @@ async function updateCustomer(req, res) {
     });
   }
 
+  const current = await pool.query('SELECT customer_code FROM customers WHERE id = $1', [req.params.id]);
+  if (current.rows.length === 0) {
+    return res.status(404).json({ error: 'Customer not found' });
+  }
+  const existingCode = current.rows[0].customer_code;
+  const codeError = await checkCode(req.body.customer_code, { ignoreId: Number(req.params.id), existingCode });
+  if (codeError) return res.status(409).json({ error: codeError });
+  const code = req.body.customer_code === existingCode ? existingCode : normalizeCode(req.body.customer_code);
+
   const result = await pool.query(
     `UPDATE customers
-     SET full_name = $1, mobile_number = $2, address = $3, email = $4, notes = $5
-     WHERE id = $6
+     SET full_name = $1, mobile_number = $2, address = $3, email = $4, notes = $5, customer_code = $6
+     WHERE id = $7
      RETURNING *`,
-    [full_name, mobile_number, address || null, email || null, notes || null, req.params.id]
+    [full_name, mobile_number, address || null, email || null, notes || null, code, req.params.id]
   );
 
   if (result.rows.length === 0) {
@@ -320,6 +381,7 @@ async function getMonthlyBill(req, res) {
 
 
 module.exports = {
+  nextCode,
   getMonthlyBill,
   listCustomers,
   getCustomer,
