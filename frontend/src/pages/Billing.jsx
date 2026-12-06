@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Search, Plus, Minus, X, User, UserRound, History, CheckCircle2, AlertCircle, RefreshCw, Trash2, ChevronDown, Undo2 } from 'lucide-react';
+import { Search, Plus, Minus, X, User, UserRound, History, CheckCircle2, AlertCircle, RefreshCw, Trash2, ChevronDown, Undo2, ShoppingBasket } from 'lucide-react';
 import api from '../lib/api';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useApiResource } from '../hooks/useApiResource';
@@ -135,6 +135,11 @@ export default function Billing() {
   const [amounts, setAmounts] = useState({}); // { [productId]: ₹ amount } for lines sold by amount
   const [amountDrafts, setAmountDrafts] = useState({}); // what's being typed in a line's ₹ box
   const [customAmount, setCustomAmount] = useState('');
+  // "Others": loose items (bread, biscuits...) entered only as rupee amounts.
+  const [otherAmounts, setOtherAmounts] = useState([]); // e.g. [40, 20]
+  const [otherNote, setOtherNote] = useState('');
+  const [othersOpen, setOthersOpen] = useState(false);
+  const [otherDraft, setOtherDraft] = useState('');
 
   function openPriceEdit(p) {
     setPriceDraft(String(prices[p.id] ?? Number(p.default_price)));
@@ -156,7 +161,8 @@ export default function Billing() {
     return data;
   }, []);
   const { data: productData, loading: productsLoading, error: productsError, reload: reloadProducts } = useApiResource(fetchProducts, { cacheKey: 'billing-products' });
-  const products = useMemo(() => (productData ?? []).filter((p) => (p.status || 'active') === 'active'), [productData]);
+  // Old "special item" products are no longer shown; Others is just an amount now.
+  const products = useMemo(() => (productData ?? []).filter((p) => (p.status || 'active') === 'active' && !p.is_other), [productData]);
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
 
   const fetchCustomers = useCallback(async () => {
@@ -177,17 +183,14 @@ export default function Billing() {
   const todayCustomers = new Set((todayData ?? []).map((e) => e.customer_name)).size;
 
   const categories = useMemo(() => {
-    const set = new Set(products.filter((p) => !p.is_other).map((p) => p.category).filter(Boolean));
-    const list = ['All', ...[...set].sort()];
-    if (products.some((p) => p.is_other)) list.push(OTHERS);
-    return list;
+    const set = new Set(products.map((p) => p.category).filter(Boolean));
+    return ['All', ...[...set].sort(), OTHERS];
   }, [products]);
 
   const visibleProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter(
-      (p) => (category === 'All'
-        || (category === OTHERS ? p.is_other : !p.is_other && p.category === category))
+      (p) => (category === 'All' || p.category === category)
         && (!q || p.name.toLowerCase().includes(q))
     );
   }, [products, search, category]);
@@ -215,8 +218,29 @@ export default function Billing() {
   // A line's total rounded to the paisa exactly as the database stores it,
   // so the screen, the saved bill and the customer's balance always agree.
   const lineTotal = (p, qty) => Math.round((Math.round(qty * 100) * Math.round(priceOf(p) * 100)) / 100) / 100;
-  const total = round2(lines.reduce((s, l) => s + lineTotal(l.product, l.qty), 0));
-  const itemCount = lines.length;
+  const othersTotal = round2(otherAmounts.reduce((s, a) => s + a, 0));
+  const total = round2(lines.reduce((s, l) => s + lineTotal(l.product, l.qty), 0) + othersTotal);
+  const itemCount = lines.length + (othersTotal > 0 ? 1 : 0);
+  const showOthersTile = (category === 'All' || category === OTHERS)
+    && (!search.trim() || OTHERS.toLowerCase().includes(search.trim().toLowerCase()));
+
+  function openOthers() {
+    setMessage(null);
+    setOtherDraft('');
+    setOthersOpen(true);
+  }
+
+  function addOther(value) {
+    const a = round2(Number(value));
+    if (!(a > 0)) return;
+    setOtherAmounts((list) => [...list, a]);
+    setOtherDraft('');
+  }
+
+  function clearOthers() {
+    setOtherAmounts([]);
+    setOtherNote('');
+  }
 
   function leaveAmountMode(id) {
     if (amounts[id] == null) return;
@@ -331,6 +355,7 @@ export default function Billing() {
     setBasket({});
     setPrices({});
     setAmounts({});
+    clearOthers();
     setMessage(null);
   }
 
@@ -391,20 +416,22 @@ export default function Billing() {
           quantity: l.qty,
           ...(prices[l.product.id] != null && prices[l.product.id] !== Number(l.product.default_price) ? { unit_price: prices[l.product.id] } : {}),
         })),
+        ...(othersTotal > 0 ? { others_amount: othersTotal, others_note: otherNote.trim() || null } : {}),
       });
       setMessage({
         ok: true,
         text: customer
-          ? `Saved ${money(data.total)} to ${data.customer_name}'s account. They now owe ${money(data.outstanding_balance)}.`
+          ? `Saved ${money(data.total)} to ${data.customer_name}'s account. They now owe ${money(data.outstanding_balance)}.${data.sms_queued ? ' An SMS will go to them in 10 minutes.' : ''}`
           : `Saved ${money(data.total)} for ${data.customer_name}.`,
       });
       if (customer && data.outstanding_balance != null) {
         setCustomer((c) => ({ ...c, outstanding_balance: data.outstanding_balance }));
       }
-      setLastSaved({ ids: data.purchase_ids, basket, prices, amounts, customer, walkInName: walkInName.trim(), total: data.total, name: data.customer_name, at: Date.now() });
+      setLastSaved({ ids: data.purchase_ids, basket, prices, amounts, otherAmounts, otherNote, customer, walkInName: walkInName.trim(), total: data.total, name: data.customer_name, at: Date.now() });
       setBasket({});
       setPrices({});
       setAmounts({});
+      clearOthers();
       reloadProducts();
       reloadToday();
     } catch (err) {
@@ -412,7 +439,7 @@ export default function Billing() {
     } finally {
       setSaving(false);
     }
-  }, [canSave, customer, walkInName, date, lines, basket, prices, amounts, reloadProducts, reloadToday]);
+  }, [canSave, customer, walkInName, date, lines, basket, prices, amounts, othersTotal, otherAmounts, otherNote, reloadProducts, reloadToday]);
 
   // Hide the Undo button once the undo window has passed.
   useEffect(() => {
@@ -440,6 +467,8 @@ export default function Billing() {
       setBasket(lastSaved.basket);
       setPrices(lastSaved.prices || {});
       setAmounts(lastSaved.amounts || {});
+      setOtherAmounts(lastSaved.otherAmounts || []);
+      setOtherNote(lastSaved.otherNote || '');
       setMessage({ ok: true, text: `Undone. ${money(lastSaved.total)} was taken off ${lastSaved.name}'s account. The items are back below if you want to fix and save again.` });
       setLastSaved(null);
       reloadProducts();
@@ -451,6 +480,14 @@ export default function Billing() {
       setUndoing(false);
     }
   }
+
+  // Esc closes the Others box.
+  useEffect(() => {
+    if (!othersOpen) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setOthersOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [othersOpen]);
 
   // Esc closes the size picker.
   useEffect(() => {
@@ -652,11 +689,31 @@ export default function Billing() {
               <span className="flex items-center gap-2"><AlertCircle size={18} /> {productsError}</span>
               <button onClick={reloadProducts} className="flex items-center gap-1 text-sm font-medium"><RefreshCw size={14} /> Retry</button>
             </div>
-          ) : visibleProducts.length === 0 ? (
+          ) : visibleProducts.length === 0 && !showOthersTile ? (
             <div className={`${cardCls} p-10 text-center text-muted-light dark:text-muted-dark`}>No products match.</div>
           ) : (
             <div className="grid grid-cols-2 @md:grid-cols-3 @2xl:grid-cols-4 gap-3">
-              {visibleProducts.map((p) => {
+              {showOthersTile && (
+                <button
+                  onClick={openOthers}
+                  className={`relative text-left p-3 rounded-xl border border-dashed transition active:scale-[0.97] ${
+                    othersTotal > 0
+                      ? 'border-brand-500 bg-brand-50 dark:bg-brand-500/10'
+                      : 'border-brand-500/60 bg-surface-light dark:bg-surface-dark hover:border-brand-500'
+                  }`}
+                >
+                  {othersTotal > 0 && (
+                    <span className="absolute top-2 right-2 min-w-6 h-6 px-1.5 rounded-full bg-brand-500 text-white text-xs font-bold flex items-center justify-center">
+                      {money(othersTotal)}
+                    </span>
+                  )}
+                  <span className="text-4xl block mb-2">🛍️</span>
+                  <span className="block font-semibold leading-tight">Others</span>
+                  <span className="block text-sm text-brand-500 dark:text-brand-400 font-medium">Bread, biscuits…</span>
+                  <span className="block text-xs mt-0.5 text-muted-light dark:text-muted-dark">Type the amount</span>
+                </button>
+              )}
+              {category !== OTHERS && visibleProducts.map((p) => {
                 const qty = basket[p.id] || 0;
                 const out = !p.is_other && Number(p.available_stock) <= 0;
                 return (
@@ -702,10 +759,34 @@ export default function Billing() {
           </div>
 
           <div className="max-h-[42vh] md:max-h-[calc(100vh-24rem)] md:min-h-32 overflow-y-auto">
+            {othersTotal > 0 && (
+              <div className="px-4 py-3 border-b border-border-light dark:border-border-dark">
+                <div className="flex items-start justify-between gap-2">
+                  <button onClick={openOthers} className="min-w-0 text-left">
+                    <p className="font-medium truncate">🛍️ Others{otherNote.trim() ? ` (${otherNote.trim()})` : ''}</p>
+                    <p className="text-xs text-brand-500 dark:text-brand-400 underline decoration-dotted underline-offset-2">
+                      {otherAmounts.map((a) => money(a)).join(' + ')} · change
+                    </p>
+                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <p className="font-semibold">{money(othersTotal)}</p>
+                    <button
+                      onClick={clearOthers}
+                      className="w-9 h-9 rounded-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10 flex items-center justify-center"
+                      aria-label="Remove Others"
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             {lines.length === 0 ? (
+              othersTotal > 0 ? null : (
               <p className="px-4 py-10 text-center text-sm text-muted-light dark:text-muted-dark">
                 Tap a product to add it to the bill.
               </p>
+              )
             ) : (
               lines.map(({ product: p, qty }) => (
                 <div key={p.id} className="px-4 py-3 border-b last:border-0 border-border-light dark:border-border-dark">
@@ -903,6 +984,94 @@ export default function Billing() {
           onConfirm={undoLast}
           onCancel={() => setConfirmUndo(false)}
         />
+      )}
+
+      {othersOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setOthersOpen(false)}>
+          <div
+            className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-surface-light dark:bg-surface-dark rounded-2xl shadow-xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-label="Others"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold flex items-center gap-2"><ShoppingBasket size={20} /> Others</h3>
+                <p className="text-sm text-muted-light dark:text-muted-dark">Type the price of each item. They are added up.</p>
+              </div>
+              <button onClick={() => setOthersOpen(false)} className="w-10 h-10 rounded-lg flex items-center justify-center hover:bg-bg-light dark:hover:bg-white/5" aria-label="Close">
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => { e.preventDefault(); addOther(otherDraft); }} className="flex gap-2">
+              <div className="relative flex-1">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-lg text-muted-light dark:text-muted-dark">₹</span>
+                <input
+                  autoFocus
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  value={otherDraft}
+                  onChange={(e) => setOtherDraft(e.target.value)}
+                  placeholder="Amount"
+                  className="w-full h-14 pl-8 pr-3 rounded-xl border border-border-light dark:border-border-dark bg-transparent text-xl font-semibold"
+                  aria-label="Item amount in rupees"
+                />
+              </div>
+              <button type="submit" disabled={!(Number(otherDraft) > 0)} className="px-5 h-14 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-lg font-bold disabled:opacity-40">
+                + Add
+              </button>
+            </form>
+
+            <div className="grid grid-cols-4 gap-2">
+              {[10, 20, 30, 50].map((a) => (
+                <button key={a} onClick={() => addOther(a)} className="h-12 rounded-xl border border-border-light dark:border-border-dark hover:border-brand-500 font-semibold">
+                  +₹{a}
+                </button>
+              ))}
+            </div>
+
+            {otherAmounts.length > 0 && (
+              <div className="rounded-xl bg-bg-light dark:bg-white/5 p-3 space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  {otherAmounts.map((a, i) => (
+                    <span key={i} className="inline-flex items-center gap-1 pl-3 pr-1 h-9 rounded-full bg-surface-light dark:bg-surface-dark border border-border-light dark:border-border-dark text-sm font-semibold">
+                      {money(a)}
+                      <button
+                        onClick={() => setOtherAmounts((list) => list.filter((_, j) => j !== i))}
+                        className="w-7 h-7 rounded-full flex items-center justify-center text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10"
+                        aria-label={`Remove ${money(a)}`}
+                      >
+                        <X size={14} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div className="flex justify-between items-baseline">
+                  <span className="text-sm text-muted-light dark:text-muted-dark">{otherAmounts.length} item{otherAmounts.length === 1 ? '' : 's'}</span>
+                  <span className="text-xl font-bold text-brand-500 dark:text-brand-400">Total {money(othersTotal)}</span>
+                </div>
+              </div>
+            )}
+
+            <input
+              value={otherNote}
+              onChange={(e) => setOtherNote(e.target.value.slice(0, 60))}
+              placeholder="What items? (optional) e.g. bread, biscuits"
+              className="w-full h-12 px-3 rounded-xl border border-border-light dark:border-border-dark bg-transparent"
+              aria-label="What the items were"
+            />
+
+            <button
+              onClick={() => { if (Number(otherDraft) > 0) addOther(otherDraft); setOthersOpen(false); }}
+              className="w-full py-3.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-lg font-bold"
+            >
+              Done
+            </button>
+          </div>
+        </div>
       )}
 
       {picker && (

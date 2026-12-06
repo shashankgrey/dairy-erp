@@ -60,7 +60,18 @@ export default function PaymentModal({ customer, onClose, onSaved }) {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-muted-light dark:text-muted-dark mb-1">Amount (₹)</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-sm font-medium text-muted-light dark:text-muted-dark">Amount (₹)</label>
+              {Number(customer.outstanding_balance) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setAmount(String(Number(customer.outstanding_balance)))}
+                  className="px-3 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-white text-sm font-semibold"
+                >
+                  Paid in full
+                </button>
+              )}
+            </div>
             <input
               type="number"
               step="0.01"

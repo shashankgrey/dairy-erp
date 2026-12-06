@@ -125,6 +125,10 @@ CREATE TABLE IF NOT EXISTS purchases (
   CONSTRAINT product_or_custom CHECK (product_id IS NOT NULL OR custom_product_name IS NOT NULL)
 );
 
+-- "Others" on a bill: one amount for loose items (bread, biscuits...),
+-- with what they were in notes.
+ALTER TABLE purchases ADD COLUMN IF NOT EXISTS notes TEXT;
+
 -- Migration: relax old NOT NULL constraints and add new columns for existing installs
 DO $$
 BEGIN
@@ -515,3 +519,48 @@ CREATE TABLE IF NOT EXISTS daily_summaries (
   mode TEXT,
   created_at TIMESTAMP DEFAULT NOW()
 );
+
+-- ============================================================
+-- SMS AFTER EVERY BILL (permanent customers only). Queued when the bill
+-- is saved and sent after the undo window, so an undone bill never
+-- reaches the customer. One row per bill.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS bill_sms (
+  id SERIAL PRIMARY KEY,
+  customer_id INTEGER REFERENCES customers(id) ON DELETE CASCADE,
+  purchase_ids INTEGER[] NOT NULL,
+  mobile TEXT,
+  amount NUMERIC(12,2),          -- the bill total
+  message TEXT,
+  status TEXT NOT NULL CHECK (status IN ('queued', 'sent', 'failed', 'test', 'cancelled')),
+  error TEXT,
+  provider_request_id TEXT,
+  mode TEXT,
+  send_after TIMESTAMP NOT NULL,
+  sent_at TIMESTAMP,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_bill_sms_queue ON bill_sms (send_after) WHERE status = 'queued';
+CREATE INDEX IF NOT EXISTS idx_bill_sms_purchases ON bill_sms USING GIN (purchase_ids);
+
+-- ============================================================
+-- THANK-YOU SMS WHEN A PAYMENT IS RECORDED. Sent a few minutes later;
+-- if the payment is deleted first (typed by mistake), payment_id becomes
+-- NULL and the SMS is cancelled instead of sent.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS payment_sms (
+  id SERIAL PRIMARY KEY,
+  payment_id INTEGER REFERENCES payments(id) ON DELETE SET NULL,
+  customer_id INTEGER REFERENCES customers(id) ON DELETE CASCADE,
+  mobile TEXT,
+  amount NUMERIC(12,2),
+  message TEXT,
+  status TEXT NOT NULL CHECK (status IN ('queued', 'sent', 'failed', 'test', 'cancelled')),
+  error TEXT,
+  provider_request_id TEXT,
+  mode TEXT,
+  send_after TIMESTAMP NOT NULL,
+  sent_at TIMESTAMP,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_payment_sms_queue ON payment_sms (send_after) WHERE status = 'queued';

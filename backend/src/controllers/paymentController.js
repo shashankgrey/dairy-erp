@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const paymentSms = require('../services/paymentSms');
 
 // customer_id/amount/payment_method are already guaranteed valid here
 // by the validate(paymentBodySchema) middleware -- this only needs to
@@ -17,7 +18,8 @@ async function createPayment(req, res) {
      VALUES ($1, $2, COALESCE($3, CURRENT_DATE), $4, $5) RETURNING *`,
     [customer_id, amount, payment_date || null, payment_method, notes || null]
   );
-  res.status(201).json(result.rows[0]);
+  const smsQueued = await paymentSms.queueForPayment(result.rows[0]);
+  res.status(201).json({ ...result.rows[0], sms_queued: smsQueued });
 }
 
 async function listPaymentsForCustomer(req, res) {
