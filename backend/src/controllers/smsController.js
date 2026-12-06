@@ -2,11 +2,13 @@ const pool = require('../config/db');
 const { smsMode, missingConfig } = require('../utils/fast2sms');
 const svc = require('../services/smsReminders');
 const summarySvc = require('../services/dailySummary');
+const billSvc = require('../services/billSms');
+const paySvc = require('../services/paymentSms');
 
 // GET /api/sms -- everything the Reminders page needs in one call.
 async function getOverview(req, res) {
   const { period, today } = svc.istParts();
-  const [settings, customers, autoRun, log, summary] = await Promise.all([
+  const [settings, customers, autoRun, log, summary, billSms, paymentSms] = await Promise.all([
     svc.getSmsSettings(),
     svc.owingCustomers(period),
     pool.query(
@@ -20,6 +22,8 @@ async function getOverview(req, res) {
        ORDER BY s.id DESC LIMIT 30`
     ),
     summarySvc.getSummaryOverview(),
+    billSvc.getOverview(),
+    paySvc.getOverview(),
   ]);
   const mode = smsMode();
   const sample = customers[0] || { full_name: 'Ramesh', outstanding_balance: 1240 };
@@ -46,6 +50,8 @@ async function getOverview(req, res) {
     })),
     log: log.rows,
     summary,
+    billSms,
+    paymentSms,
   });
 }
 

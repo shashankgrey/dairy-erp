@@ -5,8 +5,14 @@ const { sendSms, smsMode } = require('../utils/fast2sms');
 function istParts(date = new Date()) {
   const ist = new Date(date.getTime() + 5.5 * 60 * 60 * 1000);
   const iso = ist.toISOString();
-  return { day: ist.getUTCDate(), period: iso.slice(0, 7), today: iso.slice(0, 10) };
+  const lastDay = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth() + 1, 0)).getUTCDate();
+  const prev = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+  return { day: ist.getUTCDate(), hour: ist.getUTCHours(), lastDay, period: iso.slice(0, 7), prevPeriod: prev, today: iso.slice(0, 10) };
 }
+
+// "Last day of the month" reminders go out in the evening, after the
+// day's milk is billed.
+const MONTH_END_HOUR = 19;
 
 // Indian mobile -> 10 digits starting 6-9, or null.
 function normalizeMobile(raw) {
@@ -22,13 +28,13 @@ async function getSmsSettings(db = pool) {
      ('shop_payee_name','shop_upi_id','shop_phone','sms_auto_enabled','sms_auto_day')`
   );
   const s = Object.fromEntries(r.rows.map((x) => [x.key, x.value]));
-  const day = parseInt(s.sms_auto_day, 10);
+  const day = s.sms_auto_day === undefined || s.sms_auto_day === 'last' ? 'last' : parseInt(s.sms_auto_day, 10);
   return {
     shopName: (s.shop_payee_name || '').trim() || 'Sri Sai Esha Dairy Products',
     upiId: (s.shop_upi_id || '').trim(),
     shopPhone: (s.shop_phone || '').trim(),
     autoEnabled: s.sms_auto_enabled === 'true',
-    autoDay: day >= 1 && day <= 28 ? day : 1,
+    autoDay: day === 'last' || (day >= 1 && day <= 28) ? day : 'last', // 1-28, or 'last'
   };
 }
 
@@ -74,8 +80,9 @@ async function owingCustomers(period, db = pool) {
 
 // Sends one by one (a shop has tens of customers, not thousands) and
 // records every attempt, so a failure for one never stops the rest.
-async function sendReminders(customers, trigger, { now = new Date(), db = pool } = {}) {
-  const { period, today } = istParts(now);
+async function sendReminders(customers, trigger, { now = new Date(), db = pool, period: forPeriod } = {}) {
+  const { period: thisPeriod, today } = istParts(now);
+  const period = forPeriod || thisPeriod;
   const settings = await getSmsSettings(db);
   const mode = smsMode();
   const summary = { mode, sent: 0, test: 0, failed: 0, skipped: 0, failures: [] };
@@ -105,8 +112,18 @@ const AUTO_LOCK_KEY = 74201;
 async function runAutoIfDue({ now = new Date() } = {}) {
   const settings = await getSmsSettings();
   if (!settings.autoEnabled) return { ran: false, reason: 'Automatic SMS is turned off' };
-  const { day, period } = istParts(now);
-  if (day < settings.autoDay) return { ran: false, reason: `Waiting for day ${settings.autoDay}` };
+  const ist = istParts(now);
+  let period;
+  if (settings.autoDay === 'last') {
+    if (ist.day === ist.lastDay && ist.hour >= MONTH_END_HOUR) period = ist.period;
+    // Catch-up: if the server was asleep on the last evening, send the
+    // previous month's reminders in the first 3 days of the new month.
+    else if (ist.day <= 3) period = ist.prevPeriod;
+    else return { ran: false, reason: 'Waiting for the last day of the month' };
+  } else {
+    if (ist.day < settings.autoDay) return { ran: false, reason: `Waiting for day ${settings.autoDay}` };
+    period = ist.period;
+  }
 
   const client = await pool.connect();
   try {
@@ -126,7 +143,7 @@ async function runAutoIfDue({ now = new Date() } = {}) {
         );
         return { ran: true, summary: { sent: 0, test: 0, failed: 0, skipped: 0 } };
       }
-      const summary = await sendReminders(customers, 'auto', { now, db: client });
+      const summary = await sendReminders(customers, 'auto', { now, db: client, period });
       console.log(`[sms] automatic reminders for ${period}:`, JSON.stringify(summary));
       return { ran: true, summary };
     } finally {
@@ -145,6 +162,16 @@ function startAutoScheduler() {
   };
   setTimeout(tick, 60 * 1000); // shortly after start-up (Render wakes from sleep)
   setInterval(tick, 15 * 60 * 1000);
+
+  // SMS after each bill: checked every minute, sent once the undo window is over.
+  const billTick = () => {
+    require('./billSms').processQueue()
+      .catch((err) => console.error('[sms] bill SMS run failed:', err.message));
+    require('./paymentSms').processQueue()
+      .catch((err) => console.error('[sms] payment SMS run failed:', err.message));
+  };
+  setTimeout(billTick, 30 * 1000);
+  setInterval(billTick, 60 * 1000);
 }
 
 module.exports = {

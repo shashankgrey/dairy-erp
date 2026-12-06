@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const billSms = require('../services/billSms');
 
 async function listPurchasesByDate(req, res) {
   const date = req.query.date || new Date().toISOString().split('T')[0];
@@ -7,7 +8,7 @@ async function listPurchasesByDate(req, res) {
             COALESCE(c.full_name, p.walk_in_customer_name) AS customer_name,
             c.customer_code,
             (c.id IS NULL) AS is_temporary_customer,
-            COALESCE(pr.name, p.custom_product_name) AS product_name,
+            COALESCE(pr.name, p.custom_product_name || COALESCE(' (' || p.notes || ')', '')) AS product_name,
             COALESCE(pr.unit, p.custom_unit) AS unit,
             (pr.id IS NULL) AS is_temporary_product
      FROM purchases p
@@ -66,7 +67,8 @@ async function deletePurchase(req, res) {
 // against the customer (and their balance goes up via the existing DB
 // triggers) or nothing is. Prices always come from the product catalogue.
 async function createBill(req, res) {
-  const { customer_id, walk_in_customer_name, purchase_date, items } = req.body;
+  const { customer_id, walk_in_customer_name, purchase_date, items, others_amount, others_note } = req.body;
+  const othersAmount = others_amount > 0 ? Math.round(Number(others_amount) * 100) / 100 : 0;
 
   // Merge duplicate product lines so stock is checked on the real total.
   const merged = new Map();
@@ -92,7 +94,7 @@ async function createBill(req, res) {
     }
 
     // Lock in id order so two bills at once cannot deadlock.
-    const found = await client.query(
+    const found = productIds.length === 0 ? { rows: [] } : await client.query(
       'SELECT id, name, unit, default_price, available_stock, status, is_other FROM products WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE',
       [productIds]
     );
@@ -134,6 +136,17 @@ async function createBill(req, res) {
       total += Number(r.rows[0].total_amount); // the line total exactly as stored
     }
 
+    // "Others": one line holding the amount for loose items.
+    if (othersAmount > 0) {
+      const r = await client.query(
+        `INSERT INTO purchases (customer_id, walk_in_customer_name, custom_product_name, custom_unit, quantity, unit_price, purchase_date, notes)
+         VALUES ($1, $2, 'Others', 'nos', 1, $3, $4, $5) RETURNING id, total_amount`,
+        [customer_id || null, customer_id ? null : customerName, othersAmount, purchase_date, others_note || null]
+      );
+      purchaseIds.push(r.rows[0].id);
+      total += Number(r.rows[0].total_amount);
+    }
+
     let outstanding = null;
     if (customer_id) {
       const b = await client.query('SELECT outstanding_balance FROM customers WHERE id = $1', [customer_id]);
@@ -141,10 +154,15 @@ async function createBill(req, res) {
     }
 
     await client.query('COMMIT');
+    const roundedTotal = Math.round(total * 100) / 100;
+    const smsQueued = customer_id
+      ? await billSms.queueForBill({ customerId: customer_id, purchaseIds, total: roundedTotal })
+      : false;
     res.status(201).json({
       customer_name: customerName,
-      item_count: productIds.length,
-      total: Math.round(total * 100) / 100,
+      sms_queued: smsQueued,
+      item_count: productIds.length + (othersAmount > 0 ? 1 : 0),
+      total: roundedTotal,
       outstanding_balance: outstanding,
       purchase_ids: purchaseIds,
     });
@@ -205,6 +223,7 @@ async function undoBill(req, res) {
       return res.status(400).json({ error: 'These entries are not from one bill.' });
     }
     await client.query('DELETE FROM purchases WHERE id = ANY($1::int[])', [ids]);
+    await billSms.cancelForPurchases(ids, client); // the customer never hears about an undone bill
     const customerId = rows.rows[0].customer_id;
     let outstanding = null;
     if (customerId) {

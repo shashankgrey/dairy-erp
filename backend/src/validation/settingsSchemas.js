@@ -15,8 +15,12 @@ const settingsBodySchema = z.object({
     z.literal(''),
   ]).optional(),
   sms_auto_enabled: z.enum(['true', 'false']).optional(),
-  sms_auto_day: z.coerce.number().int().min(1, 'Pick a day from 1 to 28').max(28, 'Pick a day from 1 to 28')
-    .transform(String).optional(),
+  sms_auto_day: z.union([
+    z.literal('last'),
+    z.coerce.number().int().min(1, 'Pick a day from 1 to 28').max(28, 'Pick a day from 1 to 28').transform(String),
+  ]).optional(),
+  bill_sms_enabled: z.enum(['true', 'false']).optional(),
+  payment_sms_enabled: z.enum(['true', 'false']).optional(),
   summary_enabled: z.enum(['true', 'false']).optional(),
   summary_phone: z.union([
     z.string().trim().regex(/^[6-9]\d{9}$/, 'Enter a 10-digit mobile number'),

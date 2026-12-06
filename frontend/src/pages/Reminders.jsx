@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { MessageSquare, Send, AlertCircle, RefreshCw, CheckCircle2, CalendarClock, FlaskConical, Settings as SettingsIcon, Copy, Check, Moon } from 'lucide-react';
+import { MessageSquare, Send, AlertCircle, RefreshCw, CheckCircle2, CalendarClock, FlaskConical, Settings as SettingsIcon, Copy, Check, Moon, ReceiptText, IndianRupee } from 'lucide-react';
 import api from '../lib/api';
 import { useApiResource } from '../hooks/useApiResource';
 import ConfirmDialog from '../components/ConfirmDialog';
+import PaymentModal from '../components/PaymentModal';
 
 const money = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const when = (ts) => new Date(ts).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
@@ -154,6 +155,76 @@ function OwnerSummaryCard({ summary, onChanged }) {
   );
 }
 
+// One on/off SMS feature: after every bill, or thank-you after a payment.
+function SmsFeatureCard({ icon: Icon, title, description, settingKey, feature, templateNote, onChanged }) {
+  const [enabled, setEnabled] = useState(feature.enabled);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState(null);
+  useEffect(() => setEnabled(feature.enabled), [feature.enabled]);
+
+  async function toggle() {
+    setBusy(true);
+    setNote(null);
+    try {
+      await api.put('/settings', { [settingKey]: enabled ? 'false' : 'true' });
+      setEnabled(!enabled);
+      onChanged();
+    } catch (err) {
+      setNote(err.response?.data?.error || 'Could not save.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const label = (s) => (s === 'queued' ? 'Waiting' : s === 'failed' ? 'Failed' : s === 'test' ? 'Test' : 'Sent');
+  const color = (s) => (s === 'failed' ? 'text-red-600' : s === 'sent' ? 'text-green-600 dark:text-green-400' : 'text-amber-700 dark:text-amber-300');
+
+  return (
+    <div className={`${card} p-5 space-y-3`}>
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div className="flex items-start gap-3">
+          <Icon size={20} className="mt-0.5 text-brand-500 dark:text-brand-400" />
+          <div>
+            <h2 className="font-semibold">{title}</h2>
+            <p className="text-sm text-muted-light dark:text-muted-dark">{description}</p>
+          </div>
+        </div>
+        <button
+          role="switch"
+          aria-checked={enabled}
+          disabled={busy}
+          onClick={toggle}
+          className={`relative w-14 h-8 rounded-full transition-colors disabled:opacity-60 ${enabled ? 'bg-green-600' : 'bg-border-light dark:bg-border-dark'}`}
+          title={enabled ? 'Turn off' : 'Turn on'}
+        >
+          <span className={`absolute top-1 w-6 h-6 rounded-full bg-white shadow transition-all ${enabled ? 'left-7' : 'left-1'}`} />
+        </button>
+      </div>
+
+      <div className="rounded-2xl rounded-tl-sm bg-bg-light dark:bg-white/5 px-4 py-3 text-sm max-w-md">{feature.preview}</div>
+      {note && <p className="text-sm text-red-600">{note}</p>}
+
+      {feature.recent.length > 0 && (
+        <div className="divide-y divide-border-light dark:divide-border-dark text-sm border-t border-border-light dark:border-border-dark">
+          {feature.recent.map((b) => (
+            <div key={b.id} className="py-2 flex items-center justify-between gap-3">
+              <span className="min-w-0 truncate">{b.full_name || 'Deleted customer'} · {money(b.amount)}</span>
+              <span className={`shrink-0 text-xs ${color(b.status)}`} title={b.error || ''}>
+                {label(b.status)} · {when(b.sent_at || b.created_at)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {feature.missingConfig?.length > 0 && (
+        <p className="text-xs text-red-600">Live sending also needs {feature.missingConfig.join(', ')} set on the server.</p>
+      )}
+      <CopyTemplate text={feature.templateText} note={templateNote} />
+    </div>
+  );
+}
+
 const card = 'bg-surface-light dark:bg-surface-dark border border-border-light dark:border-border-dark rounded-xl shadow-[var(--shadow-card)]';
 
 function ModeBanner({ mode, missing }) {
@@ -194,7 +265,8 @@ function ResultNotice({ result, onClose }) {
   const ok = !result.error && !result.failed;
   let text = result.error;
   if (!text) {
-    if (result.nothingToSend) text = 'Everyone who owes has already been reminded this month.';
+    if (result.paidNote) text = result.paidNote;
+    else if (result.nothingToSend) text = 'Everyone who owes has already been reminded this month.';
     else {
       const done = result.mode === 'test' ? result.test : result.sent;
       text = `${done} reminder${done === 1 ? '' : 's'} ${result.mode === 'test' ? 'recorded (test mode, not sent)' : 'sent'}.`;
@@ -222,12 +294,13 @@ export default function Reminders() {
   const { data, loading, error, reload } = useApiResource(fetchOverview);
 
   const [autoEnabled, setAutoEnabled] = useState(false);
-  const [autoDay, setAutoDay] = useState(1);
+  const [autoDay, setAutoDay] = useState('last');
   const [savingAuto, setSavingAuto] = useState(false);
   const [confirmAll, setConfirmAll] = useState(false);
   const [sendingAll, setSendingAll] = useState(false);
   const [sendingId, setSendingId] = useState(null);
   const [result, setResult] = useState(null);
+  const [paying, setPaying] = useState(null); // customer whose payment is being recorded
 
   useEffect(() => {
     if (data) {
@@ -339,9 +412,9 @@ export default function Reminders() {
           <div className="flex items-start gap-3">
             <CalendarClock size={20} className="mt-0.5 text-brand-500 dark:text-brand-400" />
             <div>
-              <h2 className="font-semibold">Send automatically every month</h2>
+              <h2 className="font-semibold">Month-end reminder, sent automatically</h2>
               <p className="text-sm text-muted-light dark:text-muted-dark">
-                Everyone who owes money gets one SMS on the chosen day. Nobody needs to press anything.
+                Everyone who owes money gets one SMS with their pending amount. Nobody needs to press anything.
               </p>
             </div>
           </div>
@@ -358,14 +431,15 @@ export default function Reminders() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap text-sm">
-          <span>Send on day</span>
+          <span>Send on</span>
           <select
             value={autoDay}
             disabled={savingAuto}
-            onChange={(e) => saveAuto(autoEnabled, Number(e.target.value))}
+            onChange={(e) => saveAuto(autoEnabled, e.target.value === 'last' ? 'last' : Number(e.target.value))}
             className="px-3 py-2 rounded-lg border border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark"
           >
-            {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d}</option>)}
+            <option value="last">the last day (7 PM)</option>
+            {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>day {d}</option>)}
           </select>
           <span>of every month (India time).</span>
         </div>
@@ -375,7 +449,9 @@ export default function Reminders() {
             ? 'Automatic sending is off.'
             : data.auto.ranAt
               ? `This month: already sent automatically on ${when(data.auto.ranAt)} to ${data.auto.count} customer${data.auto.count === 1 ? '' : 's'}.`
-              : `This month: will go out on day ${autoDay} (or as soon as the app is next online after that).`}
+              : autoDay === 'last'
+                ? 'This month: will go out on the last day of the month at 7 PM.'
+                : `This month: will go out on day ${autoDay} (or as soon as the app is next online after that).`}
         </p>
       </div>
 
@@ -414,7 +490,13 @@ export default function Reminders() {
                       {c.last_sms_status === 'failed' && <span className="text-red-600">Failed {when(c.last_sms_at)}</span>}
                       {!c.last_sms_status && <span className="text-muted-light dark:text-muted-dark">Not yet</span>}
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <button
+                        onClick={() => setPaying(c)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 mr-2 rounded-lg bg-green-600 hover:bg-green-700 text-white text-sm font-medium"
+                      >
+                        <IndianRupee size={14} /> Record payment
+                      </button>
                       <button
                         onClick={() => sendOne(c)}
                         disabled={!c.valid_mobile || sendingId === c.id || sendingAll}
@@ -451,6 +533,30 @@ export default function Reminders() {
         />
       </div>
 
+      {data.billSms && (
+        <SmsFeatureCard
+          icon={ReceiptText}
+          title="SMS after every bill"
+          description={`Permanent customers get an SMS with what they bought and their total due, ${data.billSms.delayMinutes} minutes after the bill is saved. If the bill is undone in that time, no SMS goes out. Walk-in customers never get one.`}
+          settingKey="bill_sms_enabled"
+          feature={data.billSms}
+          templateNote="Register this as a template (Service Implicit). Its Fast2SMS message ID goes in FAST2SMS_BILL_TEMPLATE_ID."
+          onChanged={reload}
+        />
+      )}
+
+      {data.paymentSms && (
+        <SmsFeatureCard
+          icon={IndianRupee}
+          title="Thank-you SMS when a customer pays"
+          description={`After a payment is recorded, the customer gets an SMS with the amount received and what is still due, ${data.paymentSms.delayMinutes} minutes later. If the payment is deleted in that time, no SMS goes out.`}
+          settingKey="payment_sms_enabled"
+          feature={data.paymentSms}
+          templateNote="Register this as a template (Service Implicit). Its Fast2SMS message ID goes in FAST2SMS_PAYMENT_TEMPLATE_ID."
+          onChanged={reload}
+        />
+      )}
+
       {data.summary && <OwnerSummaryCard summary={data.summary} onChanged={reload} />}
 
       {/* history */}
@@ -474,6 +580,14 @@ export default function Reminders() {
             ))}
           </div>
         </div>
+      )}
+
+      {paying && (
+        <PaymentModal
+          customer={paying}
+          onClose={() => setPaying(null)}
+          onSaved={() => { setPaying(null); setResult({ paidNote: `Payment recorded for ${paying.full_name}.` }); reload(); }}
+        />
       )}
 
       {confirmAll && (

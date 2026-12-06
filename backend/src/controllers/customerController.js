@@ -206,9 +206,11 @@ async function getPurchaseHistory(req, res) {
   const dataParams = [...params, pageSize, offset];
 
   const result = await pool.query(
-    `SELECT p.*, pr.name AS product_name, pr.unit
+    `SELECT p.*,
+            COALESCE(pr.name, p.custom_product_name || COALESCE(' (' || p.notes || ')', '')) AS product_name,
+            COALESCE(pr.unit, p.custom_unit) AS unit
      FROM purchases p
-     JOIN products pr ON pr.id = p.product_id
+     LEFT JOIN products pr ON pr.id = p.product_id
      ${whereClause}
      ORDER BY p.purchase_date DESC, p.id DESC
      LIMIT $${dataParams.length - 1}
@@ -345,16 +347,17 @@ async function getMonthlyBill(req, res) {
   }
 
   const items = await pool.query(
-    `SELECT pr.name AS product, pr.unit, SUM(p.quantity) AS quantity,
+    `SELECT COALESCE(pr.name, p.custom_product_name) AS product,
+        COALESCE(pr.unit, p.custom_unit) AS unit, SUM(p.quantity) AS quantity,
         ROUND(SUM(p.total_amount) / SUM(p.quantity), 2) AS avg_price,
         SUM(p.total_amount) AS subtotal
      FROM purchases p
-     JOIN products pr ON pr.id = p.product_id
+     LEFT JOIN products pr ON pr.id = p.product_id
      WHERE p.customer_id = $1
        AND EXTRACT(YEAR FROM p.purchase_date) = $2
        AND EXTRACT(MONTH FROM p.purchase_date) = $3
-     GROUP BY pr.id, pr.name, pr.unit
-     ORDER BY pr.name`,
+     GROUP BY 1, 2
+     ORDER BY (COALESCE(pr.name, p.custom_product_name) = 'Others'), 1`,
     [req.params.id, year, month]
   );
 

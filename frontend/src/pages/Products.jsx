@@ -6,7 +6,6 @@ import StockUpdateModal from '../components/StockUpdateModal';
 import StockHistoryPanel from '../components/StockHistoryPanel';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useApiResource } from '../hooks/useApiResource';
-import ToggleTabs from '../components/ToggleTabs';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 
 const STATUS_STYLES = {
@@ -31,9 +30,10 @@ function SkeletonRow() {
 
 export default function Products() {
   const [categories, setCategories] = useState([]);
-  // 'regular' = normal products, 'other' = special / temporary items
-  const [tab, setTab] = useState('regular');
-  const isOtherTab = tab === 'other';
+  // Others is no longer a product list: loose items are typed as an amount
+  // on the Billing screen. Only normal products are managed here.
+  const tab = 'regular';
+  const isOtherTab = false;
 
   const [searchInput, setSearchInput] = useState('');
   const search = useDebouncedValue(searchInput);
@@ -117,20 +117,6 @@ export default function Products() {
         </button>
       </div>
 
-      <ToggleTabs
-        value={tab}
-        onChange={(v) => { setTab(v); setLowStockOnly(false); }}
-        options={[
-          { value: 'regular', label: 'Products' },
-          { value: 'other', label: 'Others' },
-        ]}
-      />
-      {isOtherTab && (
-        <p className="text-sm text-muted-light dark:text-muted-dark">
-          Special or temporary items. No stock is kept for them, and their price can be changed on a bill.
-          To stop selling one, edit it and choose <b>Hidden</b>.
-        </p>
-      )}
 
       {notice && (
         <div

@@ -8,7 +8,9 @@ const DEFAULTS = {
   shop_payee_name: 'Sri Sai Esha Dairy Products',
   shop_phone: '',
   sms_auto_enabled: 'false',
-  sms_auto_day: '1',
+  sms_auto_day: 'last', // 1-28, or 'last' = evening of the last day
+  bill_sms_enabled: 'false',
+  payment_sms_enabled: 'false',
   summary_enabled: 'false',
   summary_phone: '',
   summary_hour: '21',

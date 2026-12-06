@@ -64,8 +64,17 @@ const billBodySchema = z.object({
     quantity: billQuantity,
     // Optional: this bill's price per unit (bulk rate etc.). Omitted = the product's set price.
     unit_price: z.coerce.number().positive('Price must be more than 0').max(1000000).optional(),
-  })).min(1, 'Add at least one item to the bill').max(60, 'Too many items in one bill'),
+  })).max(60, 'Too many items in one bill').default([]),
+  // "Others": loose items (bread, biscuits...) entered as one rupee amount.
+  others_amount: z.coerce.number()
+    .refine((v) => Math.round(v * 100) >= 1, { message: 'Enter an amount for Others' })
+    .refine((v) => v <= 1000000, { message: 'That amount is too large' })
+    .optional().nullable(),
+  others_note: z.string().trim().max(60, 'Keep the Others note short').optional().nullable(),
 }).superRefine((d, ctx) => {
+  if (d.items.length === 0 && !(d.others_amount > 0)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['items'], message: 'Add at least one item to the bill' });
+  }
   if (!d.customer_id && !d.walk_in_customer_name) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['customer_id'], message: 'Select a customer first' });
   }

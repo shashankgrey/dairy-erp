@@ -32,7 +32,7 @@ async function dailyReport(req, res) {
     pool.query(
       `SELECT
          COALESCE(c.full_name, p.walk_in_customer_name) AS customer_name,
-         COALESCE(pr.name, p.custom_product_name) AS product_name,
+         COALESCE(pr.name, p.custom_product_name || COALESCE(' (' || p.notes || ')', '')) AS product_name,
          COALESCE(pr.unit, p.custom_unit) AS unit,
          p.quantity,
          p.unit_price,
