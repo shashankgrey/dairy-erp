@@ -41,13 +41,13 @@ async function nextCode(req, res) {
   res.json({ next: String(r.rows[0].next) });
 }
 
-// GET /api/customers?search=&page=1&limit=20&sortBy=full_name&sortOrder=asc&status=active|archived|all&balance=owing|clear
+// GET /api/customers?search=&page=1&limit=20&sortBy=customer_code&sortOrder=asc&status=active|archived|all&balance=owing|clear
 async function listCustomers(req, res) {
   const {
     search = '',
     page = 1,
     limit = 20,
-    sortBy = 'full_name',
+    sortBy = 'customer_code',
     sortOrder = 'asc',
     status = 'active',
     balance = 'all',
@@ -55,7 +55,7 @@ async function listCustomers(req, res) {
 
   const sortColumn = SORTABLE_COLUMNS.includes(sortBy)
     ? sortBy
-    : 'full_name';
+    : 'customer_code';
 
   const sortDir = sortOrder.toLowerCase() === 'desc'
     ? 'DESC'

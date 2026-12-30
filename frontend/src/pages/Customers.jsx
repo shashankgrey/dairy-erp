@@ -40,7 +40,7 @@ export default function Customers() {
   const search = useDebouncedValue(searchInput);
   const [status, setStatus] = useState('active');
   const [balance, setBalance] = useState('all');
-  const [sortBy, setSortBy] = useState('full_name');
+  const [sortBy, setSortBy] = useState('customer_code');
   const [sortOrder, setSortOrder] = useState('asc');
   const [page, setPage] = useState(1);
 

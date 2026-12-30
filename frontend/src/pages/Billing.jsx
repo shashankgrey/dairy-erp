@@ -3,7 +3,6 @@ import { Search, Plus, Minus, X, User, UserRound, History, CheckCircle2, AlertCi
 import api from '../lib/api';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { useApiResource } from '../hooks/useApiResource';
-import { useDebouncedValue } from '../hooks/useDebouncedValue';
 
 function todayStr() {
   const d = new Date();
@@ -114,7 +113,6 @@ export default function Billing() {
   const [walkInName, setWalkInName] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [customerSearch, setCustomerSearch] = useState('');
-  const debouncedCustomerSearch = useDebouncedValue(customerSearch, 250);
 
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
@@ -165,14 +163,40 @@ export default function Billing() {
   const products = useMemo(() => (productData ?? []).filter((p) => (p.status || 'active') === 'active' && !p.is_other), [productData]);
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
 
+  // All active customers are loaded once and kept on the device, so the
+  // picker opens and searches instantly, even while the server wakes up.
+  // The list refreshes quietly in the background.
   const fetchCustomers = useCallback(async () => {
     const { data } = await api.get('/customers', {
-      params: { search: debouncedCustomerSearch, status: 'active', sortBy: 'full_name', sortOrder: 'asc', limit: 30 },
+      params: { status: 'active', sortBy: 'customer_code', sortOrder: 'asc', limit: 1000 },
     });
     return data.data;
-  }, [debouncedCustomerSearch]);
-  const { data: customerData, loading: customersLoading, error: customersError } = useApiResource(fetchCustomers, { cacheKey: debouncedCustomerSearch ? undefined : 'billing-customers' });
-  const customerList = customerData ?? [];
+  }, []);
+  const { data: customerData, loading: customersLoading, error: customersError, reload: reloadCustomers } = useApiResource(fetchCustomers, { cacheKey: 'billing-customers-all' });
+  const customerList = useMemo(() => {
+    const all = customerData ?? [];
+    const q = customerSearch.trim().toLowerCase();
+    if (!q) return all.slice(0, 50);
+    const exactNo = /^\d+$/.test(q) ? String(Number(q)) : null;
+    const hits = all.filter((c) => (c.full_name || '').toLowerCase().includes(q)
+      || (c.mobile_number || '').includes(q)
+      || String(c.customer_code || '').toLowerCase().includes(exactNo ?? q));
+    if (exactNo) hits.sort((a, b) => (String(b.customer_code) === exactNo) - (String(a.customer_code) === exactNo));
+    return hits.slice(0, 50);
+  }, [customerData, customerSearch]);
+  // Only say "Loading" when there is nothing saved on the device yet.
+  const showCustomersLoading = customersLoading && !customerData;
+
+  // Coming back to the screen after the tablet slept: refresh quietly.
+  useEffect(() => {
+    let hiddenAt = 0;
+    function onVis() {
+      if (document.hidden) { hiddenAt = Date.now(); return; }
+      if (Date.now() - hiddenAt > 60 * 1000) reloadCustomers();
+    }
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [reloadCustomers]);
 
   const fetchToday = useCallback(async () => {
     const { data } = await api.get('/purchases', { params: { date: todayStr() } });
@@ -434,12 +458,13 @@ export default function Billing() {
       clearOthers();
       reloadProducts();
       reloadToday();
+      reloadCustomers();
     } catch (err) {
       setMessage({ ok: false, text: err.response?.data?.error || 'Could not save the bill. Nothing was recorded.' });
     } finally {
       setSaving(false);
     }
-  }, [canSave, customer, walkInName, date, lines, basket, prices, amounts, othersTotal, otherAmounts, otherNote, reloadProducts, reloadToday]);
+  }, [canSave, customer, walkInName, date, lines, basket, prices, amounts, othersTotal, otherAmounts, otherNote, reloadProducts, reloadToday, reloadCustomers]);
 
   // Hide the Undo button once the undo window has passed.
   useEffect(() => {
@@ -473,6 +498,7 @@ export default function Billing() {
       setLastSaved(null);
       reloadProducts();
       reloadToday();
+      reloadCustomers();
     } catch (err) {
       setMessage({ ok: false, text: err.response?.data?.error || 'Could not undo the bill.' });
       setLastSaved(null);
@@ -610,7 +636,7 @@ export default function Billing() {
                     onChange={(e) => setCustomerSearch(e.target.value)}
                     onKeyDown={(e) => {
                       // Enter picks the top match: type "10", press Enter.
-                      if (e.key === 'Enter' && customerList.length && debouncedCustomerSearch === customerSearch) {
+                      if (e.key === 'Enter' && customerList.length) {
                         e.preventDefault();
                         pickCustomer(customerList[0]);
                       }
@@ -620,9 +646,9 @@ export default function Billing() {
                   />
                 </div>
                 <div className="max-h-64 overflow-y-auto">
-                  {customersLoading && <p className="p-4 text-sm text-muted-light dark:text-muted-dark">Loading customers…</p>}
-                  {customersError && <p className="p-4 text-sm text-red-600">{customersError}</p>}
-                  {!customersLoading && !customersError && customerList.length === 0 && (
+                  {showCustomersLoading && <p className="p-4 text-sm text-muted-light dark:text-muted-dark">Loading customers…</p>}
+                  {customersError && !customerData && <p className="p-4 text-sm text-red-600">{customersError}</p>}
+                  {!showCustomersLoading && !(customersError && !customerData) && customerList.length === 0 && (
                     <p className="p-4 text-sm text-muted-light dark:text-muted-dark">No customers found.</p>
                   )}
                   {customerList.map((c) => (
