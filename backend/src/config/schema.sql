@@ -564,3 +564,57 @@ CREATE TABLE IF NOT EXISTS payment_sms (
   created_at TIMESTAMP DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_payment_sms_queue ON payment_sms (send_after) WHERE status = 'queued';
+
+-- ============================================================
+-- BULK SUPPLY -- clients with agreed rates. Kept apart from the shop's
+-- customers, purchases and payments. Only the product list is shared.
+-- Bulk bills do not change shop stock.
+-- ============================================================
+CREATE TABLE IF NOT EXISTS bulk_clients (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  mobile TEXT,
+  address TEXT,
+  pay_mode TEXT NOT NULL DEFAULT 'account' CHECK (pay_mode IN ('cash','account')),
+  opening_due NUMERIC(12,2) NOT NULL DEFAULT 0,
+  active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+-- No row means the product's normal price applies.
+CREATE TABLE IF NOT EXISTS bulk_rates (
+  client_id INTEGER NOT NULL REFERENCES bulk_clients(id) ON DELETE CASCADE,
+  product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  rate NUMERIC(10,2) NOT NULL CHECK (rate > 0),
+  PRIMARY KEY (client_id, product_id)
+);
+CREATE TABLE IF NOT EXISTS bulk_bills (
+  id SERIAL PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES bulk_clients(id),
+  bill_date DATE NOT NULL,
+  pay_mode TEXT NOT NULL CHECK (pay_mode IN ('cash','account')),
+  cancelled BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+-- Name, unit and rate are copied here so old bills never change.
+CREATE TABLE IF NOT EXISTS bulk_bill_items (
+  id SERIAL PRIMARY KEY,
+  bill_id INTEGER NOT NULL REFERENCES bulk_bills(id) ON DELETE CASCADE,
+  product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  quantity NUMERIC(10,2) NOT NULL CHECK (quantity > 0),
+  rate NUMERIC(10,2) NOT NULL CHECK (rate > 0),
+  amount NUMERIC(12,2) GENERATED ALWAYS AS (ROUND(quantity * rate, 2)) STORED
+);
+CREATE TABLE IF NOT EXISTS bulk_payments (
+  id SERIAL PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES bulk_clients(id),
+  amount NUMERIC(12,2) NOT NULL CHECK (amount > 0),
+  pay_date DATE NOT NULL,
+  method TEXT NOT NULL CHECK (method IN ('cash','upi','bank')),
+  cancelled BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_bulk_bills_client ON bulk_bills(client_id, bill_date);
+CREATE INDEX IF NOT EXISTS idx_bulk_items_bill ON bulk_bill_items(bill_id);
+CREATE INDEX IF NOT EXISTS idx_bulk_payments_client ON bulk_payments(client_id, pay_date);

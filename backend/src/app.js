@@ -11,6 +11,7 @@ const supplierRoutes = require('./routes/supplierRoutes');
 const reportRoutes = require('./routes/reportRoutes');
 const settingsRoutes = require('./routes/settingsRoutes');
 const smsRoutes = require('./routes/smsRoutes');
+const bulkRoutes = require('./routes/bulkRoutes');
 const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
@@ -38,6 +39,7 @@ app.use('/api/suppliers', supplierRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/sms', smsRoutes);
+app.use('/api/bulk', bulkRoutes);
 
 
 app.use((req, res) => res.status(404).json({ error: 'Route not found' }));

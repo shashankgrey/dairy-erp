@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Users, Package, ReceiptText, Truck, ChartNoAxesCombined, MessageSquare, Settings as SettingsIcon, Hand, Sun, Moon, Menu, X, LogOut } from 'lucide-react';
+import { LayoutDashboard, Users, Package, ReceiptText, Truck, ChartNoAxesCombined, MessageSquare, Boxes, Settings as SettingsIcon, Hand, Sun, Moon, Menu, X, LogOut } from 'lucide-react';
 import { FEATURES } from '../lib/features';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -10,6 +10,7 @@ const NAV_ITEMS = [
   { to: '/customers', label: 'Customers', icon: Users },
   { to: '/products', label: 'Products', icon: Package },
   { to: '/billing', label: 'Billing', icon: ReceiptText },
+  ...(FEATURES.bulk ? [{ to: '/bulk', label: 'Bulk Supply', icon: Boxes }] : []),
   ...(FEATURES.suppliers ? [{ to: '/suppliers', label: 'Suppliers', icon: Truck }] : []),
   { to: '/reminders', label: 'SMS Reminders', icon: MessageSquare },
   { to: '/reports', label: 'Reports', icon: ChartNoAxesCombined },
@@ -39,7 +40,7 @@ export default function DashboardLayout({ children }) {
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 bg-surface-light dark:bg-surface-dark border-r border-border-light dark:border-border-dark
+        className={`print:hidden fixed inset-y-0 left-0 z-40 w-64 bg-surface-light dark:bg-surface-dark border-r border-border-light dark:border-border-dark
           transform transition-transform xl:translate-x-0
           ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
@@ -78,8 +79,8 @@ export default function DashboardLayout({ children }) {
       </aside>
 
       {/* Main content */}
-      <div className="xl:pl-64">
-        <header className="h-16 flex items-center justify-between px-4 sm:px-6 border-b border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark sticky top-0 z-20">
+      <div className="xl:pl-64 print:pl-0">
+        <header className="print:hidden h-16 flex items-center justify-between px-4 sm:px-6 border-b border-border-light dark:border-border-dark bg-surface-light dark:bg-surface-dark sticky top-0 z-20">
           <button className="xl:hidden p-2 -ml-2" onClick={() => setSidebarOpen(true)} aria-label="Open menu">
             <Menu size={22} />
           </button>

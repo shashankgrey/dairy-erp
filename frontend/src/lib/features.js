@@ -3,4 +3,5 @@
 // (The backend and the data are untouched while a section is off.)
 export const FEATURES = {
   suppliers: false,
+  bulk: true,
 };

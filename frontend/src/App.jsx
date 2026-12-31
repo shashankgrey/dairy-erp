@@ -13,6 +13,7 @@ import Suppliers from './pages/Suppliers';
 import SupplierProfile from './pages/SupplierProfile';
 import Reminders from './pages/Reminders';
 import DailyReport from './pages/DailyReport';
+import BulkSupply from './pages/bulk/BulkSupply';
 import { FEATURES } from './lib/features';
 import ServerWakeBanner from './components/ServerWakeBanner';
 import Settings from './pages/Settings';
@@ -42,6 +43,7 @@ export default function App() {
             <Route path="/purchases" element={<Navigate to="/billing" replace />} />
             {FEATURES.suppliers && <Route path="/suppliers" element={<Protected><Suppliers /></Protected>} />}
             {FEATURES.suppliers && <Route path="/suppliers/:id" element={<Protected><SupplierProfile /></Protected>} />}
+            {FEATURES.bulk && <Route path="/bulk/*" element={<Protected><BulkSupply /></Protected>} />}
             <Route path="/reminders" element={<Protected><Reminders /></Protected>} />
             <Route path="/reports" element={<Protected><DailyReport /></Protected>} />
             <Route path="/settings" element={<Protected><Settings /></Protected>} />
