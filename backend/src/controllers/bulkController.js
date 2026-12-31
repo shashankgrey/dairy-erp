@@ -27,7 +27,7 @@ const PAYMENTS = `
   ORDER BY pay_date, id`;
 
 async function listProducts(req, res) {
-  res.json(await rows(`SELECT id, name, unit, default_price::float8 AS price FROM products
+  res.json(await rows(`SELECT id, name, unit FROM products
                        WHERE status = 'active' AND NOT is_other ORDER BY name`));
 }
 
@@ -35,13 +35,28 @@ async function listClients(req, res) {
   res.json(await rows(`${CLIENTS} ORDER BY c.active DESC, c.name`));
 }
 
+// The client and their agreed prices are saved together, or not at all.
 async function createClient(req, res) {
   const c = req.body;
-  const [saved] = await rows(
-    `INSERT INTO bulk_clients (name, mobile, address, pay_mode, opening_due, active)
-     VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-    [c.name, c.mobile, c.address, c.pay_mode, c.opening_due, c.active]);
-  res.status(201).json(saved);
+  const db = await pool.connect();
+  try {
+    await db.query('BEGIN');
+    const saved = await db.query(
+      `INSERT INTO bulk_clients (name, mobile, address, pay_mode, opening_due, active)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+      [c.name, c.mobile, c.address, c.pay_mode, c.opening_due, c.active]);
+    for (const r of c.rates) {
+      await db.query('INSERT INTO bulk_rates (client_id, product_id, rate) VALUES ($1,$2,$3)',
+        [saved.rows[0].id, r.product_id, r.rate]);
+    }
+    await db.query('COMMIT');
+    res.status(201).json(saved.rows[0]);
+  } catch (err) {
+    await db.query('ROLLBACK');
+    throw err;
+  } finally {
+    db.release();
+  }
 }
 
 async function updateClient(req, res) {
@@ -113,18 +128,18 @@ async function createBill(req, res) {
       'INSERT INTO bulk_bills (client_id, bill_date, pay_mode) VALUES ($1,$2,$3) RETURNING id',
       [client_id, bill_date, pay_mode]);
     for (const item of items) {
-      // Rate typed on this bill, else the agreed rate, else the normal price.
+      // Only the price agreed with this client; there is no fallback.
       const product = await db.query(
-        `SELECT p.name, p.unit, COALESCE(r.rate, p.default_price) AS rate FROM products p
-         LEFT JOIN bulk_rates r ON r.product_id = p.id AND r.client_id = $2
+        `SELECT p.name, p.unit, r.rate FROM products p
+         JOIN bulk_rates r ON r.product_id = p.id AND r.client_id = $2
          WHERE p.id = $1 AND p.status = 'active' AND NOT p.is_other`,
         [item.product_id, client_id]);
-      if (!product.rows.length) throw fail(400, 'A product on this bill is not available');
+      if (!product.rows.length) throw fail(400, 'A product on this bill has no price for this client');
       const p = product.rows[0];
       await db.query(
         `INSERT INTO bulk_bill_items (bill_id, product_id, name, unit, quantity, rate)
          VALUES ($1,$2,$3,$4,$5,$6)`,
-        [bill.rows[0].id, item.product_id, p.name, p.unit, item.quantity, item.rate ?? p.rate]);
+        [bill.rows[0].id, item.product_id, p.name, p.unit, item.quantity, p.rate]);
     }
     await db.query('COMMIT');
     res.status(201).json(bill.rows[0]);

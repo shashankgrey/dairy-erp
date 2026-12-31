@@ -49,17 +49,17 @@ export default function ClientPage() {
       {message && <p className="text-balance-overdue">{message}</p>}
 
       <div className={`${card} print:hidden`}>
-        <h3 className="font-semibold">Special rates</h3>
-        <p className="mb-2 text-sm text-muted-light dark:text-muted-dark">Leave empty to use the normal price. Saves when you leave the box.</p>
+        <h3 className="font-semibold">This client's prices</h3>
+        <p className="mb-2 text-sm text-muted-light dark:text-muted-dark">Used on every bill. Products with an empty box cannot be billed. A change saves when you leave the box.</p>
         <table className="w-full">
-          <thead><tr><th className={th}>Product</th><th className={th}>Normal</th><th className={th}>This client</th></tr></thead>
+          <thead><tr><th className={th}>Product</th><th className={th}>Unit</th><th className={th}>Price</th></tr></thead>
           <tbody>
             {products.map((p) => {
               const current = rates.find((r) => r.product_id === p.id)?.rate ?? '';
               return (
                 <tr key={p.id}>
                   <td className={td}>{p.name}</td>
-                  <td className={td}>{rupees(p.price)} / {p.unit}</td>
+                  <td className={td}>per {p.unit}</td>
                   <td className={td}><input key={current} type="number" min="0" step="0.01" className={`${field} !w-28`} defaultValue={current}
                     onBlur={(e) => e.target.value !== String(current) && saveRate(p.id, e.target.value)} /></td>
                 </tr>

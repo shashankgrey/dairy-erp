@@ -6,15 +6,21 @@ const EMPTY = { name: '', mobile: '', address: '', pay_mode: 'account', opening_
 
 export default function Clients() {
   const [clients, error, reload] = useBulk('/clients');
+  const [products, productsError] = useBulk('/products');
   const [form, setForm] = useState(EMPTY);
+  const [prices, setPrices] = useState({});
   const [message, setMessage] = useState('');
   const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
 
   async function add(e) {
     e.preventDefault();
     try {
-      await send('post', '/clients', { ...form, opening_due: Number(form.opening_due || 0) });
-      setForm(EMPTY); setMessage(''); reload();
+      await send('post', '/clients', {
+        ...form,
+        opening_due: Number(form.opening_due || 0),
+        rates: products.filter((p) => prices[p.id]).map((p) => ({ product_id: p.id, rate: Number(prices[p.id]) })),
+      });
+      setForm(EMPTY); setPrices({}); setMessage(''); reload();
     } catch (err) { setMessage(err.message); }
   }
 
@@ -29,8 +35,19 @@ export default function Clients() {
           <option value="cash">Usually pays cash</option>
         </select>
         <input className={field} type="number" min="0" step="0.01" placeholder="Old due, if any" value={form.opening_due} onChange={set('opening_due')} />
-        <button className={btn}>Add bulk client</button>
-        {(message || error) && <p className="text-sm text-balance-overdue">{message || error}</p>}
+        <div className="sm:col-span-3">
+          <h3 className="font-semibold">Prices for this client</h3>
+          <p className="mb-2 text-sm text-muted-light dark:text-muted-dark">Enter the selling price of each product. Leave a box empty if this client does not buy it.</p>
+          {products?.map((p) => (
+            <label key={p.id} className="flex items-center justify-between gap-3 border-t border-border-light dark:border-border-dark py-2">
+              <span>{p.name} <span className="text-sm text-muted-light dark:text-muted-dark">per {p.unit}</span></span>
+              <input className={`${field} !w-28`} type="number" min="0.01" step="0.01" placeholder="Price" value={prices[p.id] ?? ''}
+                onChange={(e) => setPrices({ ...prices, [p.id]: e.target.value })} />
+            </label>
+          ))}
+        </div>
+        <button className={btn} disabled={!products}>Add bulk client</button>
+        {(message || error || productsError) && <p className="text-sm text-balance-overdue">{message || error || productsError}</p>}
       </form>
       <div className={card}>
         {clients?.length === 0 && <p className="text-sm">No bulk clients yet. Add the first one above.</p>}

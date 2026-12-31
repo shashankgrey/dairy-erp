@@ -11,6 +11,8 @@ const clientSchema = z.object({
   pay_mode: z.enum(['cash', 'account']),
   opening_due: z.coerce.number().min(0).max(10000000).default(0),
   active: z.boolean().default(true),
+  // Agreed prices, taken when the client is added.
+  rates: z.array(z.object({ product_id: z.coerce.number().int().positive(), rate: money })).max(500).default([]),
 });
 const rateSchema = z.object({ rate: money.nullable() });
 const billSchema = z.object({
@@ -20,7 +22,6 @@ const billSchema = z.object({
   items: z.array(z.object({
     product_id: z.coerce.number().int().positive(),
     quantity: money,
-    rate: money.optional(),
   })).min(1).max(100),
 });
 const paymentSchema = z.object({
