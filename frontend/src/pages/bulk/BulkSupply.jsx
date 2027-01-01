@@ -2,6 +2,7 @@ import { NavLink, Route, Routes } from 'react-router-dom';
 import Overview from './Overview';
 import NewBill from './NewBill';
 import Clients from './Clients';
+import AddClient from './AddClient';
 import ClientPage from './ClientPage';
 
 export default function BulkSupply() {
@@ -14,11 +15,13 @@ export default function BulkSupply() {
         <NavLink to="/bulk" end className={tab}>Summary</NavLink>
         <NavLink to="/bulk/bill" className={tab}>New bulk bill</NavLink>
         <NavLink to="/bulk/clients" className={tab}>Clients</NavLink>
+        <NavLink to="/bulk/add-client" className={tab}>Add client</NavLink>
       </div>
       <Routes>
         <Route index element={<Overview />} />
         <Route path="bill" element={<NewBill />} />
         <Route path="clients" element={<Clients />} />
+        <Route path="add-client" element={<AddClient />} />
         <Route path="clients/:id" element={<ClientPage />} />
       </Routes>
     </div>
